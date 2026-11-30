@@ -115,11 +115,13 @@ class AvailabilityEverywhereTests(unittest.TestCase):
         self.assertEqual([(row['media_type'], row['id']) for row in result], [('person', 1), ('movie', 2)])
 
     def test_rings_short_title_finds_exact_episode_and_rejects_noise(self):
-        release = {'ident': 'correct', 'name': 'The Rings of Power S03E04 Gundabad (2026) CZ.avi'}
+        release = {'ident': 'correct', 'name': 'The Rings of Power 2026 S03E04 Gundabad CZ.avi'}
         noise = {'ident': 'noise', 'name': 'Prolhane.krasky.S03E04.Vrana.k.vrane.seda.avi'}
         meta = {
             'show_title': 'Pán prstenů: Prsteny moci',
             'original_show_title': 'The Lord of the Rings: The Rings of Power',
+            'premiered': '2026-11-11',
+            'show_year': 2022,
             'show_titles': ['Pán prstenů: Prsteny moci', 'The Lord of the Rings: The Rings of Power'],
         }
         strict, requests = self.strict_function(meta, {

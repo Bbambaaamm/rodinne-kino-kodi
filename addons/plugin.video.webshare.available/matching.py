@@ -83,17 +83,29 @@ def title_part(name, kind, year=0):
         cuts.append(match.start())
     return normal(base[:min(cuts)] if cuts else base)
 
-def title_matches(name, aliases, kind, year=0):
+def title_matches(name, aliases, kind, year=0, *, episode_year=0):
     part = title_part(name, kind, year)
+    if _matches_title(part, aliases):
+        return True
+    if kind == 'episode':
+        # Remove only one trailing year present in trusted series or episode
+        # metadata. A number that belongs to the title stays significant.
+        title, _, suffix = part.rpartition(' ')
+        if title and re.fullmatch(r'(?:19|20)\d{2}', suffix) and suffix in (str(year), str(episode_year)):
+            return _matches_title(title, aliases)
+    return False
+
+
+def _matches_title(part, aliases):
     if not part:
         return False
     compact = part.replace(' ', '')
+    numbers = set(re.findall(r'\b\d+\b', part))
     for alias in aliases:
         expected = normal(alias)
         if not expected:
             continue
         exp_numbers = set(re.findall(r'\b\d+\b', expected))
-        numbers = set(re.findall(r'\b\d+\b', part))
         if numbers != exp_numbers and (numbers or exp_numbers):
             continue
         a, b = expected.replace(' ', ''), compact
@@ -107,7 +119,7 @@ def title_matches(name, aliases, kind, year=0):
             return True
     return False
 
-def valid_source(candidate, aliases, kind, year=0, season=None, episode=None):
+def valid_source(candidate, aliases, kind, year=0, season=None, episode=None, *, episode_year=0):
     name = candidate.get('name', '')
     if not candidate.get('ident') or not name.lower().endswith(VIDEO) or BAD.search(name):
         return False
@@ -120,7 +132,7 @@ def valid_source(candidate, aliases, kind, year=0, season=None, episode=None):
         years = {int(x) for x in re.findall(r'(?<!\d)((?:19|20)\d{2})(?!\d)', name)}
         if year and years and int(year) not in years:
             return False
-    return title_matches(name, aliases, kind, year)
+    return title_matches(name, aliases, kind, year, episode_year=episode_year)
 
 def attributes(name):
     text = normal(name)

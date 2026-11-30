@@ -34,6 +34,30 @@ class SourceTitleTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertFalse(m.valid_source({'name': name, 'ident': 'wrong'}, aliases, 'episode', 2022, 3, 4))
 
+    def test_episode_prefix_allows_only_a_known_year_after_the_show_title(self):
+        aliases, _ = m.episode_source_titles(TITLES)
+        source = {'name': 'The Rings of Power 2026 S03E07_Orodruina.mkv', 'ident': 'correct'}
+        self.assertTrue(m.valid_source(source, aliases, 'episode', 2022, 3, 7, episode_year=2026))
+        self.assertFalse(m.valid_source(source, aliases, 'episode', 2022, 3, 7))
+        for name in (
+            source['name'].replace('2026', '2025'),
+            source['name'].replace('S03E07', 'S02E07'),
+            source['name'].replace('S03E07', 'S03E08'),
+            source['name'].replace('S03E07', 'S03E07E08'),
+            source['name'].replace('S03E07', 'S03E07-08'),
+            'A Different Programme 2026 S03E07.mkv',
+        ):
+            with self.subTest(name=name):
+                self.assertFalse(m.valid_source(dict(source, name=name), aliases, 'episode', 2022, 3, 7,
+                                                episode_year=2026))
+        self.assertTrue(m.valid_source(dict(source, name=source['name'].replace('2026', '2022')),
+                                       aliases, 'episode', 2022, 3, 7, episode_year=2026))
+        self.assertTrue(m.title_matches('1983.S01E01.mkv', ['1983'], 'episode', 2018, episode_year=2018))
+        self.assertTrue(m.title_matches('Named Series 1983 2026 S01E01.mkv',
+                                        ['Named Series 1983'], 'episode', 2026))
+        self.assertFalse(m.valid_source({'ident': 'remake', 'name': 'Named Film 2026.mkv'},
+                                        ['Named Film'], 'movie', 2022, episode_year=2026))
+
     def test_generic_single_word_and_numbered_suffixes_are_not_added(self):
         for title in ('Franchise: Discovery', 'Franchise: The Series',
                       'Franchise: New Series', 'Franchise: Season Three 3', ': The Rings of Power'):
@@ -52,7 +76,8 @@ class SourceTitleTests(unittest.TestCase):
         function = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == 'find_sources')
         requests, properties = [], {}
         accepted = [{'ident': 'correct-1', 'name': RELEASE, 'size': 1763516420},
-                    {'ident': 'correct-2', 'name': RELEASE, 'size': 1763516420}]
+                    {'ident': 'correct-2', 'name': 'The Rings of Power 2026 S03E04 Gundabad CZ.avi',
+                     'size': 1763516420}]
         noise = [{'ident': f'unrelated-{i}', 'name': f'Unrelated Show {i} S03E04.mkv'} for i in range(100)]
         def search(query, token, limit):
             requests.append(query)
@@ -70,11 +95,12 @@ class SourceTitleTests(unittest.TestCase):
         exec(compile(ast.Module(body=[function], type_ignores=[]), str(ROOT / 'family.py'), 'exec'), scope)
         record = {'item': {'kind': 'episode', 'tmdb_id': 84773, 'season': 3, 'episode': 4},
                   'meta': {'title': 'Gundabad', 'show_title': TITLES[0],
-                           'original_show_title': TITLES[1], 'show_titles': TITLES, 'year': 2022}}
+                           'original_show_title': TITLES[1], 'show_titles': TITLES, 'show_year': 2022,
+                           'premiered': '2026-11-11'}}
         self.assertEqual(scope['find_sources'](record), accepted)
         self.assertEqual(requests, [name + ' S03E04' for name in TITLES[:2] + ['Prsteny moci', 'The Rings of Power']])
         self.assertNotIn('Gundabad', ' '.join(requests))
-        self.assertTrue(core.read_cache_entry.call_args.args[1].startswith('family_sources_v3_'))
+        self.assertTrue(core.read_cache_entry.call_args.args[1].startswith('family_episode_sources_v4_'))
         diagnostic = json.loads(properties['Family.LastSources'])
         self.assertTrue(diagnostic['strict_episode'])
         self.assertEqual(diagnostic['accepted'], 2)

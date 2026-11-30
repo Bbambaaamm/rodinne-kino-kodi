@@ -12,23 +12,28 @@ HOME = xbmcgui.Window(10000)
 PROFILE = xbmcvfs.translatePath(xbmcaddon.Addon('plugin.video.webshare.available').getAddonInfo('profile'))
 
 TRAKT_IDS = 'script.trakt.ids'
-MOVIE_TRAKT_IDS = 'Family.Trakt.MovieIds'
+FAMILY_TRAKT_IDS = 'Family.Trakt.OwnedIds'
+LEGACY_TRAKT_IDS = 'Family.Trakt.MovieIds'
 
 
-def clear_movie_trakt_ids():
-    owned = HOME.getProperty(MOVIE_TRAKT_IDS)
-    if owned:
-        if HOME.getProperty(TRAKT_IDS) == owned:
-            HOME.clearProperty(TRAKT_IDS)
-        HOME.clearProperty(MOVIE_TRAKT_IDS)
+def clear_trakt_ids():
+    for property_name in (FAMILY_TRAKT_IDS, LEGACY_TRAKT_IDS):
+        owned = HOME.getProperty(property_name)
+        if owned:
+            if HOME.getProperty(TRAKT_IDS) == owned:
+                HOME.clearProperty(TRAKT_IDS)
+            HOME.clearProperty(property_name)
 
 
-def publish_movie_trakt_ids(item):
-    clear_movie_trakt_ids()
-    if item['kind'] == 'movie':
-        ids = json.dumps({'tmdb': item['tmdb_id']})
-        HOME.setProperty(MOVIE_TRAKT_IDS, ids)
-        HOME.setProperty(TRAKT_IDS, ids)
+def publish_trakt_ids(item):
+    clear_trakt_ids()
+    if item['kind'] not in ('movie', 'episode') or not item.get('tmdb_id'):
+        return
+    # For an episode the Trakt window property takes the show's ID.
+    # Trakt reads the season and episode numbers from Kodi's video tag.
+    ids = json.dumps({'tmdb': int(item['tmdb_id'])})
+    HOME.setProperty(FAMILY_TRAKT_IDS, ids)
+    HOME.setProperty(TRAKT_IDS, ids)
 
 
 def write_json(path, value):
@@ -149,7 +154,7 @@ class ResumePlayer:
             except ValueError:
                 expired = True
             if expired:
-                clear_movie_trakt_ids()
+                clear_trakt_ids()
         if not self.context and pending and self.isPlayingVideo():
             try:
                 candidate = json.loads(HOME.getProperty('Family.PlaybackContext'))
@@ -260,15 +265,15 @@ class ResumePlayer:
         HOME.setProperty('Family.Paging.Revision',revision)
         # A new watch-state revision starts with one fast page. Counts from a
         # previous long browsing session must not trigger a 100+ item rebuild.
-        for key in ('list_movie_playback','list_episode_playback','list_episode_next'):
-            HOME.setProperty('Family.Paging.Count.'+key,'20')
+        for list_key in ('list_movie_playback','list_episode_playback','list_episode_next'):
+            HOME.setProperty('Family.Paging.Count.'+list_key,'20')
         for category in ('source', 'list'):
             folder = os.path.join(PROFILE, 'cache', category)
             for name in ('movie_playback.json', 'episode_playback.json', 'episode_next.json', 'family_personal_both_history.json'):
                 filename = os.path.join(folder, name)
                 if os.path.isfile(filename):
                     os.remove(filename)
-        HOME.setProperty('Family.LastPlayback', json.dumps({'identity': key, 'position': self.position, 'completed': completed, 'metadata': 'assigned', 'cloud_owner': 'script.trakt'}))
+        HOME.setProperty('Family.LastPlayback', json.dumps({'identity': key, 'position': self.position, 'completed': completed, 'metadata': 'assigned', 'cloud_owner': 'script.trakt', 'revision': revision}))
         self.restore_pending = (time.monotonic() + 0.7, self.context.get('origin') or {})
         self.context = None
         self.resume_due = None

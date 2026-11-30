@@ -23,7 +23,7 @@ import core
 from matching import attributes, episode_source_titles, normal, rank_source, source_label, valid_source
 from matching import source_attributes, track_lines, source_summary
 from streams import HTTPReader, inspect as inspect_streams
-from tracking import clear_movie_trakt_ids, publish_movie_trakt_ids
+from tracking import clear_trakt_ids, publish_trakt_ids
 
 ID = 'plugin.video.webshare.available'
 ADDON = xbmcaddon.Addon(ID)
@@ -427,14 +427,19 @@ def missing_list_account(value):
 
 def find_sources(record):
     item, meta = record['item'], record['meta']
-    key = 'family_sources_v3_' + media_key(item['kind'], item['tmdb_id'], item.get('season'), item.get('episode'))
+    prefix = 'family_episode_sources_v4_' if item['kind'] == 'episode' else 'family_sources_v3_'
+    key = prefix + media_key(item['kind'], item['tmdb_id'], item.get('season'), item.get('episode'))
     cached = core.read_cache_entry('list', key, 600)
     if cached is not None:
         return cached
     aliases = meta.get('show_titles') if item['kind'] == 'episode' else meta.get('titles')
     aliases = list(dict.fromkeys([v for v in [meta.get('title'), meta.get('original_title')] + (aliases or []) + [item.get('title')] if v]))
+    year = meta.get('year') or item.get('year', 0)
+    episode_year = 0
     # An episode title is never a substitute for a show identity.
     if item['kind'] == 'episode':
+        year = meta.get('show_year') or item.get('show_year') or year
+        episode_year = str(meta.get('premiered') or item.get('premiered') or '')[:4]
         aliases = list(dict.fromkeys([v for v in [meta.get('show_title'), meta.get('original_show_title')] + (meta.get('show_titles') or []) + [item.get('show_title')] if v]))
         aliases, search_titles = episode_source_titles(aliases)
     else:
@@ -448,7 +453,8 @@ def find_sources(record):
             if candidate['ident'] in seen:
                 continue
             seen.add(candidate['ident'])
-            if valid_source(candidate, aliases, item['kind'], meta.get('year') or item.get('year', 0), item.get('season'), item.get('episode')):
+            if valid_source(candidate, aliases, item['kind'], year, item.get('season'), item.get('episode'),
+                            episode_year=episode_year):
                 output.append(candidate)
         # Search the bounded alias list in full. Many unlabelled releases of
         # the original title must never suppress localized/dubbed releases.
@@ -654,12 +660,12 @@ def deliver_resolved(prepared):
     HOME.setProperty('Family.ManagedStartAt', started_at)
     # Kodi's Trakt service reads this property when a stream starts outside
     # the local library. The unique IDs on the ListItem alone are insufficient.
-    publish_movie_trakt_ids(prepared['record']['item'])
+    publish_trakt_ids(prepared['record']['item'])
     try:
         xbmcplugin.setResolvedUrl(HANDLE, True, li)
     except RuntimeError:
         if HOME.getProperty('Family.ManagedStartAt') == started_at:
-            clear_movie_trakt_ids()
+            clear_trakt_ids()
             HOME.clearProperty('Family.ManagedStartAt')
         raise
     tag = li.getVideoInfoTag()

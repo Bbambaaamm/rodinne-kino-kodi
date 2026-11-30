@@ -645,6 +645,7 @@ def fetch_meta(kind, item):
             "title": payload.get("name") or item.get("episode_title") or "",
             "show_title": show_meta.get("title") or item.get("show_title") or "",
             "original_show_title": show_meta.get("original_title") or item.get("show_title") or "",
+            "show_year": show_meta.get("year") or item.get("show_year") or 0,
             "show_titles": show_meta.get("titles") or [item.get("show_title") or ""],
             "season": int(item.get("season") or 0),
             "episode": int(item.get("episode") or 0),
@@ -973,7 +974,7 @@ def best_candidate(candidates, scorer, *args):
 
 def availability_key(kind, item):
     if kind == "episode":
-        return "strict-v2:episode:{}:{}:{}".format(item.get("tmdb_id"), item.get("season"), item.get("episode"))
+        return "strict-v3:episode:{}:{}:{}".format(item.get("tmdb_id"), item.get("season"), item.get("episode"))
     return "strict-v2:{}:{}".format(kind, item.get("tmdb_id") or "{}:{}".format(item.get("title"), item.get("year")))
 
 
@@ -992,7 +993,10 @@ def strict_availability(kind, item, token):
         short = [value for value in planned if normal(value) not in full_keys]
         preferred = list(dict.fromkeys(short + [item.get("show_title") or ""] + planned))[:4]
         code = "S{:02d}E{:02d}".format(season, episode)
-        predicate = lambda candidate: valid_source(candidate, aliases, "episode", 0, season, episode)
+        episode_year = str(meta.get("premiered") or item.get("premiered") or "")[:4]
+        show_year = meta.get("show_year") or item.get("show_year") or 0
+        predicate = lambda candidate: valid_source(candidate, aliases, "episode", show_year, season, episode,
+                                                   episode_year=episode_year)
         queries = ["{} {}".format(title, code).strip() for title in preferred if title]
     else:
         year = int(meta.get("year") or item.get("year") or 0)
