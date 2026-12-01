@@ -33,35 +33,54 @@ SKIN_RECOVERY_DELAY = 3
 
 
 class SkinRecovery:
-    """Reopen Home once if a live Kodi GUI was left without a window."""
+    """Recover the menu, then try Arctic once after a detected fallback."""
 
     def __init__(self):
         self.invalid_since = None
         self.requested = False
+        self.restore_until = None
+        self.preview_until = None
+        self.confirmed = False
+        self.tried = False
+        self.failure_reason = ''
+        self.log_start = None
 
-    def tick(self):
-        window = xbmcgui.getCurrentWindowId()
-        skin = xbmc.getSkinDir()
-        if window not in NO_WINDOW:
-            if self.requested:
-                self.record('home_opened' if window == 10000 else 'window_opened', skin)
-                if window == 10000:
-                    message = ('Kodi používá výchozí vzhled. Arctic Fuse vrátíš v servisu Rodinného kina.'
-                               if skin == DEFAULT_SKIN else 'Kodi znovu otevřelo hlavní nabídku.')
-                    xbmcgui.Dialog().notification('Rodinné kino – vzhled', message, time=10000, sound=False)
-            self.invalid_since = None
-            self.requested = False
-            return
-        if self.requested:
-            return
-        if (skin not in (SKIN, DEFAULT_SKIN)
-                or xbmcgui.getCurrentWindowDialogId() not in NO_WINDOW
+    @staticmethod
+    def blocked():
+        return (xbmcgui.getCurrentWindowDialogId() not in NO_WINDOW
                 or m.HOME.getProperty('Family.Setup.InProgress')
                 or m.HOME.getProperty('Family.Setup.SkinPreview')
                 or m.HOME.getProperty('Family.Card.Active')
                 or m.HOME.getProperty('Family.PauseMenu')
                 or xbmc.getCondVisibility('System.IsInScreenSaver | System.ScreenSaverActive | System.DPMSActive')
-                or m.rpc('Player.GetActivePlayers')):
+                or m.rpc('Player.GetActivePlayers'))
+
+    @staticmethod
+    def notify(message):
+        xbmcgui.Dialog().notification('Rodinné kino – vzhled', message, time=10000, sound=False)
+
+    def tick(self):
+        window = xbmcgui.getCurrentWindowId()
+        skin = xbmc.getSkinDir()
+        if self.preview_until is not None:
+            self.check_preview(window, skin)
+            return
+        if window not in NO_WINDOW:
+            if self.requested:
+                self.record('home_opened' if window == 10000 else 'window_opened', skin)
+                if window == 10000 and skin == DEFAULT_SKIN and not self.tried:
+                    self.restore_until = time.monotonic() + 90
+                    self.notify('Kodi přešlo na výchozí vzhled. Rodinné kino zkusí Arctic Fuse obnovit.')
+                elif window == 10000 and skin == SKIN:
+                    self.notify('Kodi znovu otevřelo hlavní nabídku.')
+            self.invalid_since = None
+            self.requested = False
+            if self.restore_until is not None:
+                self.try_restore(window, skin)
+            return
+        if self.requested:
+            return
+        if skin not in (SKIN, DEFAULT_SKIN) or self.blocked():
             self.invalid_since = None
             return
         now = time.monotonic()
@@ -72,6 +91,102 @@ class SkinRecovery:
             xbmc.executebuiltin('ActivateWindow(Home)')
             self.record('no_active_window', skin)
 
+    def try_restore(self, window, skin):
+        if skin != DEFAULT_SKIN:
+            self.restore_until = None
+            return
+        if time.monotonic() >= self.restore_until:
+            self.restore_until = None
+            return
+        if window != 10000 or xbmc.getGlobalIdleTime() < SKIN_RECOVERY_DELAY or self.blocked():
+            return
+        self.restore_until = None
+        self.tried = True
+        changes = m.read_json(os.path.join(m.PROFILE, 'changes.json'))
+        try:
+            addon = m.rpc('Addons.GetAddonDetails', {
+                'addonid': SKIN, 'properties': ['version', 'enabled'],
+            })['addon']
+        except (RuntimeError, KeyError):
+            addon = {}
+        if not changes.get('skin_version'):
+            self.finish_preview('arctic_unavailable', skin, 'skin_not_configured')
+            return
+        if not addon or not addon.get('enabled'):
+            self.finish_preview('arctic_unavailable', skin, 'skin_disabled' if addon else 'skin_missing')
+            return
+        try:
+            self.log_start = os.path.getsize(self.kodi_log())
+        except OSError:
+            self.log_start = None
+        self.preview_until = time.monotonic() + 15
+        m.HOME.setProperty('Family.Setup.SkinPreview', 'recovery')
+        self.record('arctic_restore_started', skin)
+        try:
+            if m.rpc('Settings.SetSettingValue', {'setting': 'lookandfeel.skin', 'value': SKIN}):
+                return
+        except RuntimeError:
+            pass
+        self.finish_preview('arctic_restore_failed', skin, 'skin_setting_rejected')
+
+    def check_preview(self, window, skin):
+        dialog = xbmcgui.getCurrentWindowDialogId()
+        # This is the native preview requested above. Confirm only Kodi's own
+        # localized Keep skin prompt for Arctic, even if it has no focus.
+        expired = time.monotonic() >= self.preview_until
+        if (not expired and not self.confirmed and skin == SKIN and dialog == 10100
+                and xbmc.getCondVisibility('Window.IsDialogTopmost(yesnodialog)')):
+            heading = xbmc.getInfoLabel('Control.GetLabel(1)')
+            yes = xbmc.getInfoLabel('Control.GetLabel(11)')
+            if heading and yes and heading == xbmc.getLocalizedString(13123) and yes == xbmc.getLocalizedString(107):
+                self.confirmed = True
+                xbmc.executebuiltin('SendClick(10100,11)')
+        if skin == SKIN and dialog in NO_WINDOW and window in HUBS and (self.confirmed or expired):
+            self.finish_preview('arctic_restored', skin)
+        elif expired:
+            reason = self.kodi_load_failure()
+            if not reason:
+                if skin == DEFAULT_SKIN:
+                    reason = 'skin_reverted_after_yes' if self.confirmed else 'skin_preview_not_kept'
+                else:
+                    reason = 'skin_home_not_ready'
+            self.finish_preview('arctic_restore_failed', skin, reason)
+
+    @staticmethod
+    def kodi_log():
+        return os.path.join(xbmcvfs.translatePath('special://logpath/'), 'kodi.log')
+
+    def kodi_load_failure(self):
+        # Only recognize a known Kodi message from this attempt. Never store
+        # raw log text, paths, URLs, or account details in the recovery report.
+        if self.log_start is None:
+            return ''
+        try:
+            with open(self.kodi_log(), 'rb') as log:
+                log.seek(0, os.SEEK_END)
+                end = log.tell()
+                if end >= self.log_start:
+                    log.seek(max(self.log_start, end - 131072))
+                    if b"failed to load requested skin 'skin.arctic.fuse.3'" in log.read():
+                        return 'skin_home_unreadable'
+        except OSError:
+            pass
+        return ''
+
+    def finish_preview(self, stage, skin, reason=''):
+        self.close()
+        self.failure_reason = reason
+        self.record(stage, skin)
+        if stage == 'arctic_restored':
+            self.notify('Arctic Fuse je zpět. Rodinné kino obnoví svoje nabídky.')
+        else:
+            self.notify('Arctic Fuse se nepodařilo obnovit. Podrobnosti jsou v Kontrole rodinného kina.')
+
+    def close(self):
+        self.preview_until = None
+        if m.HOME.getProperty('Family.Setup.SkinPreview') == 'recovery':
+            m.HOME.clearProperty('Family.Setup.SkinPreview')
+
     def record(self, stage, skin):
         changes = m.read_json(os.path.join(m.PROFILE, 'changes.json'))
         detail = {
@@ -79,6 +194,11 @@ class SkinRecovery:
             'configured_arctic': changes.get('skin_version', ''),
             'installer': m.VERSION, 'time': time.time(),
         }
+        if self.failure_reason:
+            detail.update(
+                reason=self.failure_reason, window=xbmcgui.getCurrentWindowId(),
+                dialog=xbmcgui.getCurrentWindowDialogId(), confirmation_sent=self.confirmed,
+            )
         m.HOME.setProperty('Family.Skin.Recovery', json.dumps(detail))
         xbmc.log('FamilyRepair skin recovery: ' + json.dumps(detail), xbmc.LOGWARNING)
         try:

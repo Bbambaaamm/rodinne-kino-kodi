@@ -1472,10 +1472,29 @@ def menu(backup_function=None):
         if recovery:
             stages = {'no_active_window': 'Kodi zůstalo bez otevřené nabídky.',
                       'home_opened': 'Kodi znovu otevřelo Domů.',
-                      'window_opened': 'Kodi znovu otevřelo nabídku.'}
+                      'window_opened': 'Kodi znovu otevřelo nabídku.',
+                      'arctic_restore_started': 'Rodinné kino zkouší obnovit Arctic Fuse.',
+                      'arctic_restored': 'Arctic Fuse byl obnoven automaticky.',
+                      'arctic_unavailable': 'Arctic Fuse není dostupný.',
+                      'arctic_restore_failed': 'Kodi nedokázalo obnovit Arctic Fuse.'}
             lines.append('Poslední obnovení vzhledu\n{}\nArctic Fuse {} · {}'.format(
                 stages.get(recovery.get('stage'), 'Obnovení obrazovky'),
                 recovery.get('installed_arctic') or 'nedostupný', recovery.get('active_skin', '')))
+            reason = recovery.get('reason')
+            if reason:
+                reasons = {
+                    'skin_not_configured': 'Kodi nemá uloženou dříve funkční verzi Arctic Fuse.',
+                    'skin_missing': 'Arctic Fuse v Kodi chybí.',
+                    'skin_disabled': 'Arctic Fuse je v Kodi vypnutý.',
+                    'skin_setting_rejected': 'Kodi odmítlo požadavek na přepnutí vzhledu.',
+                    'skin_home_unreadable': 'Kodi při načítání Arctic Fuse nenašlo hlavní obrazovku Home.xml.',
+                    'skin_preview_not_kept': 'Kodi zkoušku vzhledu nedokončilo a vrátilo se na Estuary.',
+                    'skin_reverted_after_yes': 'Kodi se i po odeslání potvrzení vrátilo na Estuary.',
+                    'skin_home_not_ready': 'Arctic Fuse se aktivoval, ale Kodi včas neotevřelo hlavní nabídku.',
+                }
+                lines.append('{}\nKód {} · okno {} · dialog {}'.format(
+                    reasons.get(reason, 'Obnovení vzhledu se nezdařilo.'),
+                    reason, recovery.get('window', ''), recovery.get('dialog', '')))
         xbmcgui.Dialog().textviewer('Kontrola rodinného kina', '\n'.join(lines))
     elif choice == 1:
         xbmcgui.Dialog().ok('Předvolby přehrávání', 'Správný titul a díl → český zvuk → 1080p.\n4K je samostatná volba v nabídce kvality.')

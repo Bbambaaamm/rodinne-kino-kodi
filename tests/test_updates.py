@@ -32,6 +32,7 @@ class UpdateTests(unittest.TestCase):
             clearProperty=lambda key: self.properties.pop(key, None),
         )
         self.versions = {'skin.arctic.fuse.3': '3.5.4', 'plugin.video.webshare.available': '0.9.13'}
+        self.arctic_enabled = True
         self.players = []
         self.window = 10000
         self.dialog = 9999
@@ -109,7 +110,9 @@ class UpdateTests(unittest.TestCase):
 
     def rpc(self, method, params=None):
         if method == 'Addons.GetAddonDetails':
-            return {'addon': {'version': self.versions[params['addonid']]}}
+            addon = params['addonid']
+            return {'addon': {'version': self.versions[addon],
+                              'enabled': addon != self.updates.SKIN or self.arctic_enabled}}
         if method == 'Player.GetActivePlayers':
             return self.players
         if method == 'Settings.GetSettingValue':
@@ -191,7 +194,7 @@ class UpdateTests(unittest.TestCase):
                 self.xbmc.executebuiltin.assert_called_once_with('ActivateWindow(Home)')
                 record = self.profile / 'skin-recovery.json'
                 self.assertEqual(self.read(record)['stage'], 'no_active_window')
-                self.window = 10000
+                self.window, self.idle = 10000, 0
                 recovery.tick()
                 recovery.tick()
                 self.assertEqual(self.read(record)['stage'], 'home_opened')
@@ -247,7 +250,7 @@ class UpdateTests(unittest.TestCase):
         def advance(_delay):
             clock[0] += 1
             if clock[0] == 104:
-                self.window = 10000
+                self.window, self.idle = 10000, 0
             return clock[0] >= 105
 
         with patch.object(self.updates.time, 'monotonic', side_effect=lambda: clock[0]):
@@ -256,6 +259,118 @@ class UpdateTests(unittest.TestCase):
         self.m.apply.assert_not_called()
         self.xbmc.executebuiltin.assert_called_once_with('ActivateWindow(Home)')
         self.assertEqual(self.read(self.profile / 'skin-recovery.json')['stage'], 'home_opened')
+
+    def recover_estuary(self):
+        recovery = self.updates.SkinRecovery()
+        self.window, self.skin_id = 9999, self.updates.DEFAULT_SKIN
+        with patch.object(self.updates.time, 'monotonic', side_effect=[100, 103]):
+            recovery.tick()
+            recovery.tick()
+        self.window, self.idle = 10000, 0
+        with patch.object(self.updates.time, 'monotonic', return_value=104):
+            recovery.tick()
+        return recovery
+
+    def begin_auto_preview(self, recovery):
+        self.idle = 4
+        with patch.object(self.updates.time, 'monotonic', return_value=108):
+            recovery.tick()
+        self.m.rpc.assert_any_call('Settings.SetSettingValue',
+                                   {'setting': 'lookandfeel.skin', 'value': self.updates.SKIN})
+        self.assertEqual(self.properties['Family.Setup.SkinPreview'], 'recovery')
+
+    def test_estuary_fallback_restores_arctic_and_confirms_only_its_own_dialog(self):
+        recovery = self.recover_estuary()
+        self.begin_auto_preview(recovery)
+        self.skin_id = self.updates.SKIN
+        self.dialog = 10100
+        self.xbmc.getCondVisibility = lambda label: label == 'Window.IsDialogTopmost(yesnodialog)'
+        self.xbmc.getLocalizedString = {13123: 'Ponechat vzhled?', 107: 'Ano'}.get
+        controls = {'Control.GetLabel(1)': 'Přihlásit se?', 'Control.GetLabel(11)': 'Ano'}
+        self.xbmc.getInfoLabel = controls.get
+        clock = [109]
+        with patch.object(self.updates.time, 'monotonic', side_effect=lambda: clock[0]):
+            recovery.tick()
+            self.xbmc.executebuiltin.assert_called_once_with('ActivateWindow(Home)')
+            controls['Control.GetLabel(1)'] = 'Ponechat vzhled?'
+            self.dialog = 10138
+            recovery.tick()
+            self.xbmc.executebuiltin.assert_called_once_with('ActivateWindow(Home)')
+            self.dialog = 10100
+            recovery.tick()
+            recovery.tick()
+            self.assertEqual(self.xbmc.executebuiltin.call_count, 2)
+            self.xbmc.executebuiltin.assert_called_with('SendClick(10100,11)')
+            self.window, self.dialog = 12999, 9999
+            recovery.tick()
+            self.assertIn('Family.Setup.SkinPreview', self.properties)
+            self.window = 10000
+            recovery.tick()
+        self.assertNotIn('Family.Setup.SkinPreview', self.properties)
+        self.assertEqual(self.read(self.profile / 'skin-recovery.json')['stage'], 'arctic_restored')
+        self.assertIn('Arctic Fuse je zpět', self.gui.Dialog.return_value.notification.call_args.args[1])
+
+    def test_failed_automatic_preview_leaves_estuary_and_does_not_repeat(self):
+        recovery = self.recover_estuary()
+        self.begin_auto_preview(recovery)
+        with patch.object(self.updates.time, 'monotonic', return_value=124):
+            recovery.tick()
+        self.assertEqual(self.read(self.profile / 'skin-recovery.json')['stage'], 'arctic_restore_failed')
+        self.assertEqual(self.skin_id, self.updates.DEFAULT_SKIN)
+        self.assertNotIn('Family.Setup.SkinPreview', self.properties)
+        self.assertEqual(self.read(self.profile / 'skin-recovery.json')['reason'], 'skin_preview_not_kept')
+        self.assertIn('Kontrole rodinného kina', self.gui.Dialog.return_value.notification.call_args.args[1])
+        self.window = 9999
+        with patch.object(self.updates.time, 'monotonic', side_effect=[125, 128]):
+            recovery.tick()
+            recovery.tick()
+        self.window = 10000
+        recovery.tick()
+        self.assertEqual(sum(call.args[0] == 'Settings.SetSettingValue' for call in self.m.rpc.call_args_list), 1)
+        self.assertEqual(self.xbmc.executebuiltin.call_count, 2)
+
+    def test_recovery_tail_records_known_load_failure_without_copying_log_text(self):
+        recovery = self.recover_estuary()
+        log = self.skin / 'kodi.log'
+        log.write_text("Old failed to load requested skin 'skin.arctic.fuse.3'\n", encoding='utf-8')
+        self.begin_auto_preview(recovery)
+        self.assertEqual(recovery.kodi_load_failure(), '')
+        with log.open('a', encoding='utf-8') as output:
+            output.write("New failed to load requested skin 'skin.arctic.fuse.3' https://example.invalid/private\n")
+        with patch.object(self.updates.time, 'monotonic', return_value=124):
+            recovery.tick()
+        record = self.profile / 'skin-recovery.json'
+        self.assertEqual(self.read(record)['reason'], 'skin_home_unreadable')
+        self.assertEqual(self.read(record)['window'], 10000)
+        self.assertFalse(self.read(record)['confirmation_sent'])
+        self.assertNotIn('private', record.read_text())
+        self.assertNotIn('https://', str(self.xbmc.log.call_args_list))
+
+    def test_automatic_preview_waits_for_playback_and_user_navigation(self):
+        recovery = self.recover_estuary()
+        self.idle = 8
+        self.players = [{'playerid': 1, 'type': 'video'}]
+        self.window = 10000
+        with patch.object(self.updates.time, 'monotonic', return_value=109):
+            recovery.tick()
+        self.players = []
+        self.window = 10040
+        with patch.object(self.updates.time, 'monotonic', return_value=115):
+            recovery.tick()
+        self.assertFalse(any(c.args[0] == 'Settings.SetSettingValue' for c in self.m.rpc.call_args_list))
+        self.window = 10000
+        self.begin_auto_preview(recovery)
+
+    def test_disabled_arctic_is_not_reinstalled_or_forced(self):
+        recovery = self.recover_estuary()
+        self.arctic_enabled = False
+        self.idle = 4
+        with patch.object(self.updates.time, 'monotonic', return_value=108):
+            recovery.tick()
+        self.assertEqual(self.read(self.profile / 'skin-recovery.json')['stage'], 'arctic_unavailable')
+        self.assertEqual(self.read(self.profile / 'skin-recovery.json')['reason'], 'skin_disabled')
+        self.assertFalse(any(c.args[0] == 'Settings.SetSettingValue' for c in self.m.rpc.call_args_list))
+        self.xbmc.executebuiltin.assert_called_once_with('ActivateWindow(Home)')
 
     def test_upstream_skin_upgrade_is_pending(self):
         self.mark_current()

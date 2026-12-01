@@ -35,21 +35,24 @@ def main():
             return
         m.HOME.clearProperty('Family.Service.Stop')
     updater = Updater()
-    from default import backup
-    if updater.ready():
-        updater.apply(backup)
-        return
-    # Until Kodi is idle, an older or incomplete provider can still be on
-    # disk. Importing it here can kill the service that would replace it.
-    if addon_version(m.PROVIDER) == m.packaged_provider_version():
-        m.service(updater)
-    while not monitor.abortRequested() and updater.pending():
-        updater.skin_recovery.tick()
+    try:
+        from default import backup
         if updater.ready():
             updater.apply(backup)
             return
-        if monitor.waitForAbort(1):
-            return
+        # Until Kodi is idle, an older or incomplete provider can still be on
+        # disk. Importing it here can kill the service that would replace it.
+        if addon_version(m.PROVIDER) == m.packaged_provider_version():
+            m.service(updater)
+        while not monitor.abortRequested() and updater.pending():
+            updater.skin_recovery.tick()
+            if updater.ready():
+                updater.apply(backup)
+                return
+            if monitor.waitForAbort(1):
+                return
+    finally:
+        updater.skin_recovery.close()
 
 
 if __name__ == '__main__':
