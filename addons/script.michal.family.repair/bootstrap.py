@@ -270,7 +270,9 @@ def prepare():
     if previous_skin != SKIN:
         changes.setdefault('previous_skin', previous_skin)
         maintenance.write_json(path, changes)
+    maintenance.status('setup_repository')
     install_repository()
+    maintenance.status('setup_skin')
     if not addon_details(SKIN):
         maintenance.set_setting('addons.updatemode', 1, changes)
         install_upstream_zip(JURIAL_REPO)
@@ -282,6 +284,7 @@ def prepare():
     else:
         enable_installed(SKIN)
     ensure_current_skin(changes)
+    maintenance.status('setup_dependencies')
     if not addon_details(YAWSP):
         for dependency in ('script.module.requests', 'script.module.unidecode'):
             install_from_repo(dependency)
@@ -296,18 +299,37 @@ def prepare():
         install_from_repo('script.module.tmdbhelper.sync.trakt')
     maintenance.setup_preflight()
     dismiss_skin_wizard()
-    if xbmc.getSkinDir() != SKIN:
+    activate_family_skin()
+
+
+def activate_family_skin():
+    if xbmc.getSkinDir() == SKIN:
+        return
+    maintenance.status('setup_preview')
+    preview = 'Family.Setup.SkinPreview'
+    maintenance.HOME.setProperty(preview, 'true')
+    try:
         maintenance.confirmation_skin_patch()
         notify('Potvrď změnu vzhledu na Arctic Fuse 3.')
-        preview = 'Family.Setup.SkinPreview'
-        maintenance.HOME.setProperty(preview, 'true')
-        try:
-            if not maintenance.rpc('Settings.SetSettingValue', {'setting': 'lookandfeel.skin', 'value': SKIN}):
-                raise RuntimeError('Kodi nedokázalo přepnout na Arctic Fuse 3.')
-            wait_for_skin_confirmation()
-        finally:
-            maintenance.HOME.clearProperty(preview)
+        if not maintenance.rpc('Settings.SetSettingValue', {'setting': 'lookandfeel.skin', 'value': SKIN}):
+            raise RuntimeError('Kodi nedokázalo přepnout na Arctic Fuse 3.')
+        wait_for_skin_confirmation()
         xbmc.executebuiltin('ActivateWindow(Home)', True)
+    finally:
+        maintenance.HOME.clearProperty(preview)
+
+
+def restore_family_skin():
+    """Restore a configured skin using Kodi's normal confirmation."""
+    maintenance.setup_preflight()
+    if maintenance.rpc('Player.GetActivePlayers', {}):
+        xbmcgui.Dialog().ok('Rodinné kino – vzhled', 'Nejdřív ukonči přehrávání.')
+        return
+    if not enable_installed(SKIN):
+        xbmcgui.Dialog().ok('Rodinné kino – vzhled',
+            'Arctic Fuse 3 chybí. V servisu vyber Nainstalovat Rodinné kino včetně vzhledu.')
+        return
+    activate_family_skin()
 
 
 def install(backup_function):
@@ -316,6 +338,7 @@ def install(backup_function):
         return
     maintenance.HOME.setProperty(lock, 'true')
     try:
+        maintenance.status('setup')
         prepare()
         progress = xbmcgui.DialogProgressBG()
         progress.create('Rodinné kino', 'Nastavuji nabídky a ovládání…')
@@ -323,6 +346,7 @@ def install(backup_function):
             maintenance.apply(backup_function)
         finally:
             progress.close()
+        maintenance.HOME.setProperty('FamilyRepair.FailureStep', 'setup_accounts')
         changes = maintenance.read_json(os.path.join(maintenance.PROFILE, 'changes.json'))
         maintenance.set_setting('locale.language', 'resource.language.cs_cz', changes)
         xbmc.executebuiltin('ActivateWindow(Home)')
@@ -330,3 +354,4 @@ def install(backup_function):
         maintenance.HOME.clearProperty(lock)
     from accounts import guide
     guide()
+    maintenance.HOME.clearProperty('FamilyRepair.FailureStep')

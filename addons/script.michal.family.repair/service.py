@@ -2,9 +2,18 @@
 import os
 import time
 import xbmc
+import xbmcgui
 
 import maintenance as m
 from updates import Updater, addon_version
+
+
+def service_responding():
+    try:
+        heartbeat = float(m.HOME.getProperty('Family.Service.Heartbeat') or 0)
+    except ValueError:
+        return False
+    return 0 <= time.time() - heartbeat < 5
 
 
 def main():
@@ -12,14 +21,13 @@ def main():
     if not changes.get('applied') or changes.get('rolled_back'):
         return
     monitor = xbmc.Monitor()
-    heartbeat = m.HOME.getProperty('Family.Service.Heartbeat')
-    if heartbeat and time.time() - float(heartbeat) < 5:
+    if service_responding():
         if m.HOME.getProperty('Family.Service.Version') == m.VERSION:
             return
         # Older releases also started a script outside Kodi's service manager.
         m.HOME.setProperty('Family.Service.Stop', 'true')
         for _ in range(50):
-            if not m.HOME.getProperty('Family.Service.Heartbeat'):
+            if not service_responding():
                 break
             if monitor.waitForAbort(.2):
                 return
@@ -31,15 +39,23 @@ def main():
     if updater.ready():
         updater.apply(backup)
         return
-    if addon_version(m.PROVIDER):
+    # Until Kodi is idle, an older or incomplete provider can still be on
+    # disk. Importing it here can kill the service that would replace it.
+    if addon_version(m.PROVIDER) == m.packaged_provider_version():
         m.service(updater)
-    else:
-        while not monitor.abortRequested() and updater.pending() and not updater.ready():
-            if monitor.waitForAbort(1):
-                return
-    if not monitor.abortRequested():
-        updater.apply(backup)
+    while not monitor.abortRequested() and updater.pending():
+        updater.skin_recovery.tick()
+        if updater.ready():
+            updater.apply(backup)
+            return
+        if monitor.waitForAbort(1):
+            return
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as error:
+        detail = m.record_failure('service', error, 'service')
+        xbmcgui.Dialog().notification('Rodinné kino – služba', m.failure_text(detail),
+                                        time=6500, sound=False)

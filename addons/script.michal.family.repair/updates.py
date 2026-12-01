@@ -1,4 +1,5 @@
 """Apply installed releases at idle and recover the last working local setup."""
+import json
 import os
 import shutil
 import time
@@ -23,6 +24,67 @@ def addon_version(addon):
         })['addon']['version']
     except RuntimeError:
         return ''
+
+
+SKIN = 'skin.arctic.fuse.3'
+DEFAULT_SKIN = 'skin.estuary'
+NO_WINDOW = (0, 9999)
+SKIN_RECOVERY_DELAY = 3
+
+
+class SkinRecovery:
+    """Reopen Home once if a live Kodi GUI was left without a window."""
+
+    def __init__(self):
+        self.invalid_since = None
+        self.requested = False
+
+    def tick(self):
+        window = xbmcgui.getCurrentWindowId()
+        skin = xbmc.getSkinDir()
+        if window not in NO_WINDOW:
+            if self.requested:
+                self.record('home_opened' if window == 10000 else 'window_opened', skin)
+                if window == 10000:
+                    message = ('Kodi používá výchozí vzhled. Arctic Fuse vrátíš v servisu Rodinného kina.'
+                               if skin == DEFAULT_SKIN else 'Kodi znovu otevřelo hlavní nabídku.')
+                    xbmcgui.Dialog().notification('Rodinné kino – vzhled', message, time=10000, sound=False)
+            self.invalid_since = None
+            self.requested = False
+            return
+        if self.requested:
+            return
+        if (skin not in (SKIN, DEFAULT_SKIN)
+                or xbmcgui.getCurrentWindowDialogId() not in NO_WINDOW
+                or m.HOME.getProperty('Family.Setup.InProgress')
+                or m.HOME.getProperty('Family.Setup.SkinPreview')
+                or m.HOME.getProperty('Family.Card.Active')
+                or m.HOME.getProperty('Family.PauseMenu')
+                or xbmc.getCondVisibility('System.IsInScreenSaver | System.ScreenSaverActive | System.DPMSActive')
+                or m.rpc('Player.GetActivePlayers')):
+            self.invalid_since = None
+            return
+        now = time.monotonic()
+        if self.invalid_since is None:
+            self.invalid_since = now
+        elif now - self.invalid_since >= SKIN_RECOVERY_DELAY:
+            self.requested = True
+            xbmc.executebuiltin('ActivateWindow(Home)')
+            self.record('no_active_window', skin)
+
+    def record(self, stage, skin):
+        changes = m.read_json(os.path.join(m.PROFILE, 'changes.json'))
+        detail = {
+            'stage': stage, 'active_skin': skin, 'installed_arctic': addon_version(SKIN),
+            'configured_arctic': changes.get('skin_version', ''),
+            'installer': m.VERSION, 'time': time.time(),
+        }
+        m.HOME.setProperty('Family.Skin.Recovery', json.dumps(detail))
+        xbmc.log('FamilyRepair skin recovery: ' + json.dumps(detail), xbmc.LOGWARNING)
+        try:
+            m.write_json(os.path.join(m.PROFILE, 'skin-recovery.json'), detail)
+        except OSError:
+            pass  # The screen and Kodi log can still be recovered.
 
 
 class Snapshot:
@@ -118,6 +180,7 @@ class Snapshot:
 
 class Updater:
     def __init__(self):
+        self.skin_recovery = SkinRecovery()
         self.next_check = 0
         self.target = None
         self.state_path = os.path.join(m.PROFILE, 'update-state.json')
@@ -160,6 +223,7 @@ class Updater:
                         and xbmcgui.getCurrentWindowDialogId() in (0, 9999))
         return (browsing and xbmc.getSkinDir() == 'skin.arctic.fuse.3'
                 and not m.HOME.getProperty('Family.Setup.InProgress')
+                and not m.HOME.getProperty('Family.Setup.SkinPreview')
                 and not m.HOME.getProperty('Family.Card.Active')
                 and not m.HOME.getProperty('Family.PauseMenu')
                 and not m.rpc('Player.GetActivePlayers')
@@ -173,13 +237,17 @@ class Updater:
         m.HOME.setProperty('Family.Setup.InProgress', 'update')
         m.HOME.setProperty('Family.Update.State', 'applying')
         captured = False
+        stage = 'update_backup'
         try:
             snapshot.capture()
             captured = True
             if runtime_only:
+                stage = 'update_provider'
                 self.apply_runtime()
             else:
+                stage = 'update_layout'
                 m.apply(backup_function, restart_service=False)
+            stage = 'update_commit'
             m.write_json(self.state_path, {'target': self.target, 'status': 'applied',
                                           'applied': time.time(), 'backup': snapshot.path})
             m.HOME.clearProperty('Family.Update.Pending')
@@ -190,6 +258,7 @@ class Updater:
                                            time=4500, sound=False)
             return True
         except Exception as error:
+            detail = m.record_failure('update', error, stage)
             restored = False
             if captured:
                 try:
@@ -200,12 +269,12 @@ class Updater:
             previous = m.read_json(self.state_path)
             attempts = previous.get('attempts', 0) + 1 if previous.get('target') == self.target else 1
             m.write_json(self.state_path, {'target': self.target, 'status': 'error',
-                'error': type(error).__name__, 'attempts': attempts, 'restored': restored,
+                'error': type(error).__name__, 'stage': stage, 'attempts': attempts, 'restored': restored,
                 'retry_after': time.time() + min(900, 60 * 2 ** min(attempts - 1, 4)), 'backup': snapshot.path})
             m.HOME.setProperty('Family.Update.State', 'retry_pending' if restored or not captured else 'restore_failed')
             if attempts == 1:
-                xbmcgui.Dialog().notification('Rodinné kino', 'Aktualizaci se nepodařilo dokončit. Zkusím ji znovu.',
-                                               time=5000, sound=False)
+                xbmcgui.Dialog().notification('Rodinné kino – aktualizace', m.failure_text(detail),
+                                               time=6500, sound=False)
             return False
         finally:
             m.HOME.clearProperty('Family.Service.Stop')

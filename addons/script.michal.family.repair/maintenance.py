@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import time
+import traceback
 import zipfile
 from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
@@ -67,6 +68,74 @@ PROVIDER = 'plugin.video.webshare.available'
 
 def status(stage, **data):
     HOME.setProperty('FamilyRepair.Status', json.dumps({'stage': stage, **data}, ensure_ascii=True))
+
+FAILURE_STEPS = {
+    'setup': 'Příprava instalace',
+    'setup_repository': 'Instalace repozitáře',
+    'setup_skin': 'Instalace a ověření Arctic Fuse 3',
+    'setup_dependencies': 'Instalace závislostí',
+    'setup_preview': 'Aktivace a potvrzení vzhledu Arctic Fuse 3',
+    'backup': 'Záloha nastavení',
+    'install_provider': 'Instalace filmového doplňku',
+    'configure_player': 'Nastavení přehrávače',
+    'patch_skin': 'Úprava vzhledu a ovládání',
+    'layout': 'Vytvoření nabídek a vazeb pro další tituly',
+    'setup_accounts': 'Dokončení nastavení a účtů',
+    'update_backup': 'Záloha před aktualizací',
+    'update_provider': 'Aktualizace filmového doplňku',
+    'update_layout': 'Aktualizace nastavení vzhledu',
+    'update_commit': 'Uložení stavu aktualizace',
+    'service': 'Spuštění nebo běh služby Rodinného kina',
+    'service_check': 'Kontrola rodinného kina',
+}
+
+
+def record_failure(operation, error, stage=None):
+    if stage is None:
+        try:
+            stage = (HOME.getProperty('FamilyRepair.FailureStep')
+                     or json.loads(HOME.getProperty('FamilyRepair.Status') or '{}').get('stage'))
+        except (ValueError, AttributeError):
+            stage = None
+    if stage not in FAILURE_STEPS:
+        stage = operation
+    frames = traceback.extract_tb(error.__traceback__)
+    last = frames[-1] if frames else None
+    detail = {'stage': stage, 'operation': operation, 'error': type(error).__name__,
+              'version': VERSION}
+    if last:
+        detail.update(file=os.path.basename(last.filename), line=last.lineno)
+    if isinstance(error, ModuleNotFoundError) and re.fullmatch(r'[a-zA-Z0-9_.]{1,120}', error.name or ''):
+        detail['missing_module'] = error.name
+    HOME.setProperty('FamilyRepair.LastError', json.dumps(detail))
+    HOME.clearProperty('FamilyRepair.FailureStep')
+    status('error', failed_stage=stage, error=detail['error'])
+    try:
+        write_json(os.path.join(PROFILE, 'last-error.json'), detail)
+    except OSError:
+        # The dialog and log still work when storage is read-only.
+        pass
+    xbmc.log('FamilyRepair: ' + json.dumps(detail), xbmc.LOGERROR)
+    return detail
+
+
+def failure_text(detail):
+    step = FAILURE_STEPS.get(detail.get('stage'), 'Nastavení Rodinného kina')
+    info = '{} · {}'.format(detail.get('version', VERSION), detail.get('error', 'Chyba'))
+    if detail.get('file'):
+        info += ' · {}:{}'.format(detail['file'], detail['line'])
+    message = [step, info]
+    if detail.get('missing_module'):
+        message.append('Chybějící modul ' + detail['missing_module'])
+    if detail.get('stage') == 'setup_preview':
+        message.append('Při první instalaci spusť instalátor znovu. Můžeš také vybrat Vrátit vzhled Rodinného kina. '
+                       'Filmy a seriály můžeš mezitím otevřít přímo ze stejné nabídky.')
+    elif detail.get('error') == 'PermissionError':
+        message.append('Kodi při zápisu narazilo na omezení přístupu k souborům.')
+    elif detail.get('stage') == 'layout':
+        message.append('Zkontroluj, že je zapnutý doplněk Skin Variables.')
+    return '\n'.join(message)
+
 
 def read_json(path, fallback=None):
     try:
@@ -529,8 +598,10 @@ def search_entry():
 
 def paging_patch():
     paging=provider_module('paging');layout=read_json(os.path.join(PATH,'resources','layout.json'))
-    root=os.path.join(USER,'addon_data','script.skinvariables','nodes','skin.arctic.fuse.3');changed=False
+    root=os.path.join(USER,'addon_data','script.skinvariables','nodes','skin.arctic.fuse.3')
     backuproot=os.path.join(PROFILE,'paging-layout-before')
+    pending_path = os.path.join(PROFILE, 'paging-layout-pending.json')
+    needs_rebuild = os.path.isfile(pending_path)
     for node in layout['nodes']:
         if not re.fullmatch(r'(?:home|110[123])(?:widgets|submenu)',node):continue
         filename='skinvariables-shortcut-'+node+'.json';path=os.path.join(root,filename);rows=read_json(path,[]);updated=False
@@ -538,15 +609,23 @@ def paging_patch():
             expanded=paging.decorate_path(entry.get('path',''))
             if not expanded:continue
             if entry.get('path')!=expanded:entry['path']=expanded;updated=True
-            if 'widget_limit' in entry and entry['widget_limit']!='0':entry['widget_limit']='0';updated=True
+            if (node.endswith('widgets') or 'widget_limit' in entry) and entry.get('widget_limit') != '0':
+                entry['widget_limit'] = '0'
+                updated = True
         if updated:
             backupfile=os.path.join(backuproot,filename)
             if not os.path.isfile(backupfile):
                 os.makedirs(backuproot,exist_ok=True);shutil.copyfile(path,backupfile)
-            write_json(path,rows);HOME.clearProperty('SkinVariables.ShortcutsNode.skin.arctic.fuse.3-'+filename);changed=True
-    if changed:
-        HOME.setProperty('SkinVariables.ShortcutsNode.Reload',str(time.time()));rebuild_layout()
-    return changed
+            if not needs_rebuild:
+                write_json(pending_path, {'pending': True})
+                needs_rebuild = True
+            write_json(path, rows)
+            HOME.clearProperty('SkinVariables.ShortcutsNode.skin.arctic.fuse.3-' + filename)
+    if needs_rebuild:
+        HOME.setProperty('SkinVariables.ShortcutsNode.Reload', str(time.time()))
+        rebuild_layout()
+        os.remove(pending_path)
+    return needs_rebuild
 
 
 def select_family():
@@ -1079,7 +1158,9 @@ def apply(backup_function, restart_service=True):
     set_setting('filelists.showparentdiritems', False, changes)
     set_setting('locale.audiolanguage', 'Czech', changes)
     set_setting('videoplayer.preferdefaultflag', False, changes)
+    status('configure_player')
     configure_player(changes)
+    status('patch_skin')
     translation()
     search_patch()
     input_skin_patch()
@@ -1279,8 +1360,11 @@ def service(updater=None):
             browsing = (current in (10000, 10025, 11101, 11102, 11103, 11104)
                         and xbmcgui.getCurrentWindowDialogId() in (0, 9999)
                         and not player.isPlaying() and not HOME.getProperty('Family.Card.Active'))
-            if updater and updater.ready(browsing and current != 10025):
-                return
+            family_browsing = browsing and xbmc.getSkinDir() == 'skin.arctic.fuse.3'
+            if updater:
+                updater.skin_recovery.tick()
+                if updater.ready(family_browsing and current != 10025):
+                    return
             if trakt_sync is not None:
                 trakt_sync.tick(browsing)
             movie_watch.tick(browsing)
@@ -1288,7 +1372,7 @@ def service(updater=None):
                 ratings.tick(browsing)
             except (RuntimeError, ValueError, TypeError):
                 HOME.setProperty('Family.CSFD.Status', 'local_error')
-            if browsing:
+            if family_browsing:
                 offer_setup()
                 try:
                     if current==11104:
@@ -1302,7 +1386,7 @@ def service(updater=None):
                 except Exception as exc:HOME.setProperty('Family.Paging.ServiceError',type(exc).__name__)
             if current in (10000, 11101, 11102, 11103, 11104):
                 HOME.setProperty('Family.LastHub', str(current))
-            if (time.time() - last > 60 and browsing and xbmc.getGlobalIdleTime() >= 15
+            if (time.time() - last > 60 and family_browsing and xbmc.getGlobalIdleTime() >= 15
                     and not (updater and updater.pending())):
                 last = time.time()
                 updated = False
@@ -1373,10 +1457,26 @@ def menu(backup_function=None):
             install(backup_function)
         return
     options = ['Kontrola rodinného kina', 'Předvolby: český zvuk a 1080p', 'Otevřít přihlášení Trakt', 'Otevřít přihlášení Webshare', 'Zobrazit umístění zálohy', 'Obnovit původní sestavu', 'Přejít na Android TV', setup_label, 'Hodnocení ČSFD – Atlas', 'Dokončit přihlášení účtů', 'Zavřít']
+    if xbmc.getSkinDir() != 'skin.arctic.fuse.3':
+        options[-1:-1] = ['Vrátit vzhled Rodinného kina', 'Otevřít filmy a seriály']
     choice = xbmcgui.Dialog().select('Servis rodinného kina', options)
     if choice == 0:
-        verify()
-        xbmcgui.Dialog().ok('Kontrola rodinného kina', HOME.getProperty('FamilyRepair.Summary'))
+        status('service_check')
+        result = verify()
+        lines = [HOME.getProperty('FamilyRepair.Summary')]
+        lines.extend(row.get('failure', row['check']) for row in result['checks'] if not row['pass'])
+        latest = read_json(os.path.join(PROFILE, 'last-error.json'))
+        if latest:
+            lines.append('Poslední zaznamenaná chyba\n' + failure_text(latest))
+        recovery = read_json(os.path.join(PROFILE, 'skin-recovery.json'))
+        if recovery:
+            stages = {'no_active_window': 'Kodi zůstalo bez otevřené nabídky.',
+                      'home_opened': 'Kodi znovu otevřelo Domů.',
+                      'window_opened': 'Kodi znovu otevřelo nabídku.'}
+            lines.append('Poslední obnovení vzhledu\n{}\nArctic Fuse {} · {}'.format(
+                stages.get(recovery.get('stage'), 'Obnovení obrazovky'),
+                recovery.get('installed_arctic') or 'nedostupný', recovery.get('active_skin', '')))
+        xbmcgui.Dialog().textviewer('Kontrola rodinného kina', '\n'.join(lines))
     elif choice == 1:
         xbmcgui.Dialog().ok('Předvolby přehrávání', 'Správný titul a díl → český zvuk → 1080p.\n4K je samostatná volba v nabídce kvality.')
     elif choice == 2:
@@ -1404,14 +1504,33 @@ def menu(backup_function=None):
     elif choice == 9:
         from accounts import guide
         guide()
+    elif choice >= 0 and options[choice] == 'Vrátit vzhled Rodinného kina':
+        from bootstrap import restore_family_skin
+        restore_family_skin()
+    elif choice >= 0 and options[choice] == 'Otevřít filmy a seriály':
+        xbmc.executebuiltin('ActivateWindow(Videos,plugin://' + PROVIDER + '/,return)')
 
 def verify():
     checks = []
     for aid in (PROVIDER, 'skin.arctic.fuse.3', 'plugin.video.themoviedb.helper', 'plugin.video.yawsp', 'script.trakt'):
         data = rpc('Addons.GetAddonDetails', {'addonid': aid, 'properties': ['version', 'enabled']})['addon']
         checks.append({'check': aid, 'pass': data['enabled'], 'version': data['version']})
+    expected_provider = packaged_provider_version()
+    installed_provider = checks[0]['version']
+    checks.append({'check': 'Filmový doplněk má verzi z instalátoru',
+                   'pass': installed_provider == expected_provider,
+                   'failure': 'Filmový doplněk má verzi {}. Instalátor obsahuje {}.'.format(
+                       installed_provider, expected_provider)})
+    checks.append({'check': 'Arctic Fuse 3 je aktivní', 'pass': xbmc.getSkinDir() == 'skin.arctic.fuse.3'})
+    paging_error = HOME.getProperty('Family.Paging.ServiceError')
+    maintenance_errors = json.loads(HOME.getProperty('Family.Service.MaintenanceErrors') or '{}')
+    if paging_error or maintenance_errors.get('paging_patch'):
+        checks.append({'check': 'Doplňování titulů hlásí chybu ' +
+                                (paging_error or maintenance_errors['paging_patch']), 'pass': False})
     checks.append({'check': 'parent folder hidden', 'pass': not rpc('Settings.GetSettingValue', {'setting': 'filelists.showparentdiritems'})['value']})
-    checks.append({'check': 'service running', 'pass': time.time() - float(HOME.getProperty('Family.Service.Heartbeat') or 0) < 5})
+    checks.append({'check': 'Služba načítání je spuštěná',
+                   'pass': time.time() - float(HOME.getProperty('Family.Service.Heartbeat') or 0) < 5,
+                   'failure': 'Služba automatického doplňování titulů neběží.'})
     checks.append({'check': 'Czech preferred audio', 'pass': rpc('Settings.GetSettingValue', {'setting': 'locale.audiolanguage'})['value'] == 'Czech'})
     checks.append({'check': 'language before file default', 'pass': not rpc('Settings.GetSettingValue', {'setting': 'videoplayer.preferdefaultflag'})['value']})
     family = provider_module()
@@ -1451,11 +1570,21 @@ def verify():
             path=row.get('path','')
             if path.startswith('plugin://'+PROVIDER+'/') and any('action='+action in path for action in ('list','personal')):
                 bindings.append('infinite=1' in path and 'Family.Paging.Count.' in path and str(row.get('widget_limit'))=='0')
-    checks.append({'check':'automatic list continuation configured','pass':bool(bindings) and all(bindings),'bindings':len(bindings)})
+    checks.append({'check': 'Nabídky Rodinného kina mají zapnuté doplňování titulů',
+                   'pass': bool(bindings) and all(bindings), 'bindings': len(bindings)})
+    movie_widgets = read_json(os.path.join(folder, 'skinvariables-shortcut-1101widgets.json'), [])
+    trend = next((row for row in movie_widgets if row.get('guid') == 'webshare-movie-trending'), {})
+    path = trend.get('path', '')
+    checks.append({'check': 'Filmy – Trendy jsou napojené na doplňování Rodinného kina',
+                   'pass': (path.startswith('plugin://'+PROVIDER+'/?')
+                            and 'source=trending' in path and 'infinite=1' in path
+                            and 'Family.Paging.Count.list_movie_trending' in path
+                            and str(trend.get('widget_limit')) == '0')})
     data = {'checks': checks, 'pass': all(row['pass'] for row in checks)}
     HOME.setProperty('FamilyRepair.Verification', json.dumps(data))
     HOME.setProperty('FamilyRepair.Summary', '{} kontrol, {} chyb.'.format(len(checks), sum(not x['pass'] for x in checks)))
     status('verified', **data)
+    return data
 
 
 def diagnostics():

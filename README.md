@@ -93,6 +93,10 @@ Instalace sleduje i potvrzení překryté průběhem načítání. S nabídkami 
 
 Prošlo 83 kontrol včetně odmítnutí a chybějícího potvrzení, překrývajícího dialogu, nativních tlačítek, navigace a opakovaného použití změny.
 
+## Obnovení po změně vzhledu
+
+Když Kodi po výměně vzhledu zůstane bez otevřené nabídky, Rodinné kino znovu otevře **Domů**. Pokud Kodi mezitím načetlo výchozí Estuary, zobrazí se vysvětlení. V **Doplňky → Programové doplňky → Rodinné kino – instalace a servis** vyber **Vrátit vzhled Rodinného kina** a potvrď ponechání vzhledu. Ze stejné servisní nabídky lze přímo **Otevřít filmy a seriály**. Přihlášení zůstane uložené a výsledek najdeš v **Kontrola rodinného kina**. Při zamrznutí celé aplikace Kodi je potřeba ji otevřít znovu.
+
 ## Automatické aktualizace
 
 Instalátor zapne v Kodi automatické aktualizace doplňků. Po stažení nové verze z repozitáře služba sama aktualizuje filmový doplněk, naše soubory vzhledu, nabídky, přehrávač a ovládání. Čeká na zavřené přehrávání i karty titulů a nejméně 15 sekund nečinnosti v hlavní nabídce nebo v některé z našich sekcí. Pozastavené video také odloží použití změn.

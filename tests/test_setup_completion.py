@@ -195,7 +195,8 @@ class SetupCompletionTests(unittest.TestCase):
         self.m.write_json(Path(self.m.PROFILE) / 'changes.json', {'applied': True})
         self.dialog.select.return_value = 3
         login = Mock()
-        env = dict(vars(self.m), os=os, xbmcgui=self.gui)
+        env = dict(vars(self.m), os=os, xbmcgui=self.gui,
+                   xbmc=types.SimpleNamespace(getSkinDir=lambda: 'skin.arctic.fuse.3'))
         with patch.dict(sys.modules, {'accounts': types.SimpleNamespace(connect_webshare=login)}):
             exec(compile(ast.Module(body=nodes, type_ignores=[]), 'maintenance.py', 'exec'), env)
             env['menu']()

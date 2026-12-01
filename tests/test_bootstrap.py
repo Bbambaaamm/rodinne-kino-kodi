@@ -34,7 +34,7 @@ class BootstrapTests(unittest.TestCase):
             HOME_PATH=str(self.root), PROFILE=str(self.root), USER=str(self.root / 'userdata'), HOME=self.home,
             rpc=Mock(side_effect=self.rpc), read_json=self.read_json,
             write_json=lambda path, data: Path(path).write_text(json.dumps(data)),
-            set_setting=Mock(), setup_preflight=Mock(), apply=Mock(), confirmation_skin_patch=Mock(),
+            set_setting=Mock(), setup_preflight=Mock(), apply=Mock(), confirmation_skin_patch=Mock(), status=Mock(),
         )
         self.xbmc = types.SimpleNamespace(
             getSkinDir=lambda: self.skin, getCondVisibility=lambda _: False,
@@ -377,6 +377,41 @@ class BootstrapTests(unittest.TestCase):
         self.xbmc.getCondVisibility = lambda _: False
         self.assertFalse(self.setup.focus_skin_confirmation())
         self.setup.xbmcgui.Window.assert_not_called()
+
+    def test_manual_skin_restore_uses_confirmation_without_reapplying_setup(self):
+        self.installed[self.setup.SKIN] = {'enabled': True, 'version': '3.6.1'}
+        previous = {'applied': 1, 'skin_version': '3.6.0'}
+        changes = self.root / 'changes.json'
+        changes.write_text(json.dumps(previous))
+
+        def confirm():
+            self.assertEqual(self.properties['Family.Setup.SkinPreview'], 'true')
+            self.assertEqual(self.skin, self.setup.SKIN)
+
+        original_rpc = self.maintenance.rpc.side_effect
+        self.maintenance.rpc.side_effect = lambda method, params: (
+            [] if method == 'Player.GetActivePlayers' else original_rpc(method, params))
+        with patch.object(self.setup, 'wait_for_skin_confirmation', side_effect=confirm) as keep:
+            self.setup.restore_family_skin()
+        keep.assert_called_once_with()
+        self.xbmc.executebuiltin.assert_called_once_with('ActivateWindow(Home)', True)
+        self.assertNotIn('Family.Setup.SkinPreview', self.properties)
+        self.maintenance.apply.assert_not_called()
+        self.assertEqual(self.read_json(changes), previous)
+
+    def test_rejected_manual_skin_restore_releases_preview_and_lets_kodi_revert(self):
+        self.skin = 'skin.estuary'
+
+        def reject():
+            self.skin = 'skin.estuary'
+            raise RuntimeError('Preview rejected')
+
+        with patch.object(self.setup, 'wait_for_skin_confirmation', side_effect=reject):
+            with self.assertRaises(RuntimeError):
+                self.setup.activate_family_skin()
+        self.assertEqual(self.skin, 'skin.estuary')
+        self.assertNotIn('Family.Setup.SkinPreview', self.properties)
+        self.xbmc.executebuiltin.assert_not_called()
 
     def test_focus_is_only_initialized_once_while_waiting_for_user(self):
         clock = [0.0]

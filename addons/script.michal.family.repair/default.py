@@ -67,12 +67,17 @@ def main():
         return
     try:
         actions[mode]()
-    except (OSError, RuntimeError, ValueError, KeyError) as error:
-        maintenance.status('error', error=type(error).__name__)
+    except Exception as error:
         if mode == 'menu':
-            maintenance.HOME.setProperty('FamilyRepair.Error', str(error))
+            detail = maintenance.record_failure('setup', error)
+            message = maintenance.failure_text(detail)
+            maintenance.HOME.setProperty('FamilyRepair.Error', message)
             maintenance.HOME.clearProperty('Family.Service.Stop')
-            xbmcgui.Dialog().ok(xbmcaddon.Addon().getAddonInfo('name'), str(error))
+            xbmcgui.Dialog().ok('Rodinné kino – instalace a servis', message)
+        elif isinstance(error, (OSError, RuntimeError, ValueError, KeyError)):
+            maintenance.status('error', error=type(error).__name__)
+        else:
+            raise
 
 
 if __name__ == '__main__':
