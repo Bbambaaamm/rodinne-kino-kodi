@@ -95,7 +95,7 @@ Prošlo 83 kontrol včetně odmítnutí a chybějícího potvrzení, překrývaj
 
 ## Obnovení po změně vzhledu
 
-Když Kodi po výměně vzhledu zůstane bez otevřené nabídky, Rodinné kino znovu otevře **Domů**. Pokud Kodi mezitím načetlo výchozí Estuary, Rodinné kino zobrazí vysvětlení a jednou zkusí Arctic Fuse obnovit. Počká na Domů bez přehrávání a potvrdí vlastní žádost o ponechání vzhledu. Pokud Kodi vzhled odmítne, zůstane funkční Estuary. Filmy a seriály otevřeš přes **Doplňky → Programové doplňky → Rodinné kino – instalace a servis → Otevřít filmy a seriály**. Přihlášení zůstane uložené a výsledek najdeš v **Kontrola rodinného kina**. Při zamrznutí celé aplikace Kodi je potřeba ji otevřít znovu.
+Když Kodi po výměně vzhledu zůstane bez otevřené nabídky, Rodinné kino znovu otevře **Domů**. Pokud Kodi mezitím načetlo výchozí Estuary, Rodinné kino zobrazí vysvětlení a jednou zkusí Arctic Fuse obnovit. Tato obnova se spustí i tehdy, když Kodi po zaznamenané chybě načtení Arctic Fuse samo otevřelo Domů v Estuary. Počká na Domů bez přehrávání a potvrdí vlastní žádost o ponechání vzhledu. Pokud Kodi vzhled odmítne, zůstane funkční Estuary. Filmy a seriály otevřeš přes **Doplňky → Programové doplňky → Rodinné kino – instalace a servis → Otevřít filmy a seriály**. Přihlášení zůstane uložené a výsledek najdeš v **Kontrola rodinného kina**. Při zamrznutí celé aplikace Kodi je potřeba ji otevřít znovu.
 
 ## Automatické aktualizace
 

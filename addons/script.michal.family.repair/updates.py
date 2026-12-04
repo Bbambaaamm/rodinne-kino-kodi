@@ -1,4 +1,5 @@
 """Apply installed releases at idle and recover the last working local setup."""
+import hashlib
 import json
 import os
 import shutil
@@ -30,6 +31,9 @@ SKIN = 'skin.arctic.fuse.3'
 DEFAULT_SKIN = 'skin.estuary'
 NO_WINDOW = (0, 9999)
 SKIN_RECOVERY_DELAY = 3
+SKIN_LOAD_FAILURE = b"failed to load requested skin 'skin.arctic.fuse.3'"
+UI_FLAGS = ('Family.Search.Active', 'Family.SearchOpening', 'Family.Card.Active',
+            'Family.Card.Depth', 'Family.UI.State')
 
 
 class SkinRecovery:
@@ -44,13 +48,16 @@ class SkinRecovery:
         self.tried = False
         self.failure_reason = ''
         self.log_start = None
+        self.fallback_check_at = 0
+        last_recovery = m.read_json(os.path.join(m.PROFILE, 'skin-recovery.json'))
+        self.fallback_event = (last_recovery.get('fallback_event', '')
+                               if last_recovery.get('stage') != 'arctic_fallback_detected' else '')
 
     @staticmethod
     def blocked():
         return (xbmcgui.getCurrentWindowDialogId() not in NO_WINDOW
                 or m.HOME.getProperty('Family.Setup.InProgress')
                 or m.HOME.getProperty('Family.Setup.SkinPreview')
-                or m.HOME.getProperty('Family.Card.Active')
                 or m.HOME.getProperty('Family.PauseMenu')
                 or xbmc.getCondVisibility('System.IsInScreenSaver | System.ScreenSaverActive | System.DPMSActive')
                 or m.rpc('Player.GetActivePlayers'))
@@ -69,12 +76,15 @@ class SkinRecovery:
             if self.requested:
                 self.record('home_opened' if window == 10000 else 'window_opened', skin)
                 if window == 10000 and skin == DEFAULT_SKIN and not self.tried:
-                    self.restore_until = time.monotonic() + 90
-                    self.notify('Kodi přešlo na výchozí vzhled. Rodinné kino zkusí Arctic Fuse obnovit.')
+                    self.schedule_restore()
                 elif window == 10000 and skin == SKIN:
                     self.notify('Kodi znovu otevřelo hlavní nabídku.')
             self.invalid_since = None
             self.requested = False
+            if window in HUBS and skin == SKIN and xbmcgui.getCurrentWindowDialogId() in NO_WINDOW:
+                self.tried = False
+            if window == 10000 and skin == DEFAULT_SKIN and not self.tried and self.restore_until is None:
+                self.detect_fallback()
             if self.restore_until is not None:
                 self.try_restore(window, skin)
             return
@@ -86,10 +96,45 @@ class SkinRecovery:
         now = time.monotonic()
         if self.invalid_since is None:
             self.invalid_since = now
-        elif now - self.invalid_since >= SKIN_RECOVERY_DELAY:
+        elif now - self.invalid_since >= SKIN_RECOVERY_DELAY and self.clear_orphaned_ui(window):
             self.requested = True
             xbmc.executebuiltin('ActivateWindow(Home)')
             self.record('no_active_window', skin)
+
+    def schedule_restore(self):
+        self.restore_until = time.monotonic() + 90
+        self.notify('Kodi přešlo na výchozí vzhled. Rodinné kino zkusí Arctic Fuse obnovit.')
+
+    def detect_fallback(self):
+        # Kodi can open Estuary Home itself before the service sees a blank
+        # window. Require evidence of a failed Arctic load, not just Estuary.
+        now = time.monotonic()
+        if now < self.fallback_check_at:
+            return
+        self.fallback_check_at = now + 5
+        if self.blocked():
+            return
+        event = self.latest_failed_load()
+        if event and event != self.fallback_event:
+            self.fallback_event = event
+            self.record('arctic_fallback_detected', DEFAULT_SKIN)
+            self.schedule_restore()
+
+    @staticmethod
+    def clear_orphaned_ui(window):
+        if not any(m.HOME.getProperty(flag) for flag in ('Family.Search.Active', 'Family.Card.Active')):
+            return True
+        # The Python window id is the base window. JSON-RPC also exposes a
+        # still active modeless search/card window, which we must not close.
+        try:
+            visible = m.rpc('GUI.GetProperties', {'properties': ['currentwindow']})['currentwindow']['id']
+        except (RuntimeError, KeyError, TypeError):
+            return False
+        if visible != window:
+            return False
+        for flag in UI_FLAGS:
+            m.HOME.clearProperty(flag)
+        return True
 
     def try_restore(self, window, skin):
         if skin != DEFAULT_SKIN:
@@ -98,7 +143,8 @@ class SkinRecovery:
         if time.monotonic() >= self.restore_until:
             self.restore_until = None
             return
-        if window != 10000 or xbmc.getGlobalIdleTime() < SKIN_RECOVERY_DELAY or self.blocked():
+        if (window != 10000 or xbmc.getGlobalIdleTime() < SKIN_RECOVERY_DELAY or self.blocked()
+                or not self.clear_orphaned_ui(window)):
             return
         self.restore_until = None
         self.tried = True
@@ -156,26 +202,42 @@ class SkinRecovery:
     def kodi_log():
         return os.path.join(xbmcvfs.translatePath('special://logpath/'), 'kodi.log')
 
-    def kodi_load_failure(self):
-        # Only recognize a known Kodi message from this attempt. Never store
-        # raw log text, paths, URLs, or account details in the recovery report.
-        if self.log_start is None:
-            return ''
+    def kodi_log_tail(self, start=0):
         try:
             with open(self.kodi_log(), 'rb') as log:
                 log.seek(0, os.SEEK_END)
                 end = log.tell()
-                if end >= self.log_start:
-                    log.seek(max(self.log_start, end - 131072))
-                    if b"failed to load requested skin 'skin.arctic.fuse.3'" in log.read():
-                        return 'skin_home_unreadable'
+                if end >= start:
+                    log.seek(max(start, end - 131072))
+                    return log.read()
         except OSError:
             pass
+        return b''
+
+    def latest_failed_load(self):
+        failure = b''
+        for line in self.kodi_log_tail().splitlines():
+            if SKIN_LOAD_FAILURE in line:
+                failure = line
+            elif (b'load skin from:' in line and b'skin.arctic.fuse.3' in line
+                  and b'(version:' in line):
+                # Arctic loaded later. A subsequent manual switch is not a
+                # continuation of the earlier recovery incident.
+                failure = b''
+        return hashlib.sha256(failure).hexdigest() if failure else ''
+
+    def kodi_load_failure(self):
+        # Use only a known Kodi message from this attempt. Never store raw
+        # log lines, paths, URLs, or account details in the recovery report.
+        if self.log_start is not None and SKIN_LOAD_FAILURE in self.kodi_log_tail(self.log_start):
+            return 'skin_home_unreadable'
         return ''
 
     def finish_preview(self, stage, skin, reason=''):
         self.close()
         self.failure_reason = reason
+        if reason == 'skin_home_unreadable':
+            self.fallback_event = self.latest_failed_load() or self.fallback_event
         self.record(stage, skin)
         if stage == 'arctic_restored':
             self.notify('Arctic Fuse je zpět. Rodinné kino obnoví svoje nabídky.')
@@ -194,6 +256,8 @@ class SkinRecovery:
             'configured_arctic': changes.get('skin_version', ''),
             'installer': m.VERSION, 'time': time.time(),
         }
+        if self.fallback_event:
+            detail['fallback_event'] = self.fallback_event
         if self.failure_reason:
             detail.update(
                 reason=self.failure_reason, window=xbmcgui.getCurrentWindowId(),

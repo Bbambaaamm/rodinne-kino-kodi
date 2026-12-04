@@ -35,6 +35,7 @@ class UpdateTests(unittest.TestCase):
         self.arctic_enabled = True
         self.players = []
         self.window = 10000
+        self.top_window = None
         self.dialog = 9999
         self.idle = 20
         self.skin_id = 'skin.arctic.fuse.3'
@@ -115,6 +116,9 @@ class UpdateTests(unittest.TestCase):
                               'enabled': addon != self.updates.SKIN or self.arctic_enabled}}
         if method == 'Player.GetActivePlayers':
             return self.players
+        if method == 'GUI.GetProperties':
+            visible = self.window if self.top_window is None else self.top_window
+            return {'currentwindow': {'id': visible}}
         if method == 'Settings.GetSettingValue':
             return {'value': self.setting_values[params['setting']]}
         if method == 'Settings.SetSettingValue':
@@ -371,6 +375,76 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.read(self.profile / 'skin-recovery.json')['reason'], 'skin_disabled')
         self.assertFalse(any(c.args[0] == 'Settings.SetSettingValue' for c in self.m.rpc.call_args_list))
         self.xbmc.executebuiltin.assert_called_once_with('ActivateWindow(Home)')
+
+    def record_native_fallback(self, followup=''):
+        self.window, self.skin_id = 10000, self.updates.DEFAULT_SKIN
+        (self.skin / 'kodi.log').write_text(
+            "23:34:36 error: failed to load requested skin 'skin.arctic.fuse.3'\n" + followup,
+            encoding='utf-8')
+
+    def test_kodi_can_open_estuary_home_before_recovery_ever_sees_a_blank_screen(self):
+        self.record_native_fallback()
+        recovery = self.updates.SkinRecovery()
+        self.idle = 0
+        with patch.object(self.updates.time, 'monotonic', return_value=100):
+            recovery.tick()
+        record = self.profile / 'skin-recovery.json'
+        self.assertEqual(self.read(record)['stage'], 'arctic_fallback_detected')
+        self.xbmc.executebuiltin.assert_not_called()
+        self.begin_auto_preview(recovery)
+        self.assertEqual(self.read(record)['stage'], 'arctic_restore_started')
+        self.assertEqual(len(self.read(record)['fallback_event']), 64)
+
+    def test_native_fallback_waits_for_real_dialog_then_clears_only_orphaned_flags(self):
+        self.record_native_fallback()
+        self.properties['Family.Card.Active'] = 'true'
+        self.properties['Family.Search.Active'] = 'true'
+        self.properties['Family.Search.PlaybackReturn'] = 'stored snapshot'
+        self.top_window = 13001
+        recovery = self.updates.SkinRecovery()
+        with patch.object(self.updates.time, 'monotonic', return_value=100):
+            recovery.tick()
+        self.assertFalse(any(c.args[0]=='Settings.SetSettingValue' for c in self.m.rpc.call_args_list))
+        self.assertIn('Family.Search.Active', self.properties)
+        self.top_window = None
+        self.begin_auto_preview(recovery)
+        self.assertNotIn('Family.Card.Active', self.properties)
+        self.assertNotIn('Family.Search.Active', self.properties)
+        self.assertEqual(self.properties['Family.Search.PlaybackReturn'], 'stored snapshot')
+
+    def test_stale_search_and_card_cannot_keep_a_blank_screen_locked(self):
+        self.properties['Family.Card.Active'] = 'true'
+        self.properties['Family.Search.Active'] = 'true'
+        self.window = 9999
+        recovery = self.updates.SkinRecovery()
+        with patch.object(self.updates.time, 'monotonic', side_effect=[100, 103]):
+            recovery.tick()
+            recovery.tick()
+        self.xbmc.executebuiltin.assert_called_once_with('ActivateWindow(Home)')
+        self.assertNotIn('Family.Card.Active', self.properties)
+        self.assertNotIn('Family.Search.Active', self.properties)
+
+    def test_an_earlier_failure_does_not_override_a_later_manual_skin_switch(self):
+        self.record_native_fallback(
+            '23:35:10 info: load skin from: /addons/skin.arctic.fuse.3/ (version: 3.6.1)\n'
+            '23:45:00 info: load skin from: /addons/skin.estuary/ (version: 4.0.0)\n')
+        self.updates.SkinRecovery().tick()
+        self.assertFalse(any(c.args[0]=='Settings.SetSettingValue' for c in self.m.rpc.call_args_list))
+        self.gui.Dialog.assert_not_called()
+
+    def test_service_restart_resumes_a_pending_fallback_but_does_not_repeat_an_attempt(self):
+        self.record_native_fallback()
+        self.idle = 0
+        with patch.object(self.updates.time, 'monotonic', return_value=100):
+            self.updates.SkinRecovery().tick()
+        recovery = self.updates.SkinRecovery()
+        self.begin_auto_preview(recovery)
+        with patch.object(self.updates.time, 'monotonic', return_value=124):
+            recovery.tick()
+        self.assertEqual(self.read(self.profile / 'skin-recovery.json')['stage'], 'arctic_restore_failed')
+        with patch.object(self.updates.time, 'monotonic', return_value=125):
+            self.updates.SkinRecovery().tick()
+        self.assertEqual(sum(call.args[0]=='Settings.SetSettingValue' for call in self.m.rpc.call_args_list), 1)
 
     def test_upstream_skin_upgrade_is_pending(self):
         self.mark_current()

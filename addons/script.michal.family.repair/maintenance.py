@@ -1473,6 +1473,7 @@ def menu(backup_function=None):
             stages = {'no_active_window': 'Kodi zůstalo bez otevřené nabídky.',
                       'home_opened': 'Kodi znovu otevřelo Domů.',
                       'window_opened': 'Kodi znovu otevřelo nabídku.',
+                      'arctic_fallback_detected': 'Kodi po chybě Arctic Fuse samo otevřelo Estuary.',
                       'arctic_restore_started': 'Rodinné kino zkouší obnovit Arctic Fuse.',
                       'arctic_restored': 'Arctic Fuse byl obnoven automaticky.',
                       'arctic_unavailable': 'Arctic Fuse není dostupný.',
