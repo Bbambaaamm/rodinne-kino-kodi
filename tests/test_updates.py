@@ -446,6 +446,74 @@ class UpdateTests(unittest.TestCase):
             self.updates.SkinRecovery().tick()
         self.assertEqual(sum(call.args[0]=='Settings.SetSettingValue' for call in self.m.rpc.call_args_list), 1)
 
+    def start_in_estuary(self):
+        self.window, self.skin_id = 10000, self.updates.DEFAULT_SKIN
+        self.idle = 0
+
+    def test_restart_recovers_estuary_from_the_previous_kodi_session(self):
+        self.start_in_estuary()
+        (self.skin / 'kodi.old.log').write_text(
+            "23:34:36 error: failed to load requested skin 'skin.arctic.fuse.3'\n", encoding='utf-8')
+        recovery = self.updates.SkinRecovery()
+        with patch.object(self.updates.time, 'monotonic', return_value=100):
+            recovery.tick()
+        record = self.profile / 'skin-recovery.json'
+        self.assertEqual(self.read(record)['stage'], 'arctic_startup_detected')
+        self.xbmc.executebuiltin.assert_not_called()
+        self.begin_auto_preview(recovery)
+        self.assertTrue(self.read(record)['startup_attempt'])
+
+    def test_restart_resumes_persisted_failure_after_kodi_has_rotated_the_log(self):
+        self.start_in_estuary()
+        record = self.profile / 'skin-recovery.json'
+        self.write(record, {'stage': 'arctic_restore_failed', 'active_skin': self.updates.DEFAULT_SKIN})
+        self.idle = 6
+        self.updates.SkinRecovery().tick()
+        self.assertEqual(self.read(record)['stage'], 'arctic_restore_started')
+        self.assertTrue(self.read(record)['startup_attempt'])
+
+    def test_kodi_startup_retry_is_not_repeated_on_every_restart(self):
+        self.start_in_estuary()
+        old_log = self.skin / 'kodi.old.log'
+        old_log.write_text("23:34:36 error: failed to load requested skin 'skin.arctic.fuse.3'\n", encoding='utf-8')
+        recovery = self.updates.SkinRecovery()
+        with patch.object(self.updates.time, 'monotonic', return_value=100):
+            recovery.tick()
+        self.begin_auto_preview(recovery)
+        new_log = self.skin / 'kodi.log'
+        new_log.write_text("08:14:01 error: failed to load requested skin 'skin.arctic.fuse.3'\n", encoding='utf-8')
+        with patch.object(self.updates.time, 'monotonic', return_value=124):
+            recovery.tick()
+        new_log.replace(old_log)
+        self.properties.clear()
+        self.updates.SkinRecovery().tick()
+        self.assertEqual(sum(call.args[0]=='Settings.SetSettingValue' for call in self.m.rpc.call_args_list), 1)
+        self.assertTrue(self.read(self.profile / 'skin-recovery.json')['startup_attempt'])
+
+    def test_previous_arctic_failure_does_not_override_a_later_manual_choice(self):
+        self.start_in_estuary()
+        record = self.profile / 'skin-recovery.json'
+        self.write(record, {'stage': 'arctic_restore_failed', 'active_skin': self.updates.DEFAULT_SKIN})
+        (self.skin / 'kodi.old.log').write_text(
+            "23:34:36 error: failed to load requested skin 'skin.arctic.fuse.3'\n"
+            '23:35:10 info: load skin from: /addons/skin.arctic.fuse.3/ (version: 3.6.1)\n'
+            '23:45:00 info: load skin from: /addons/skin.estuary/ (version: 4.0.0)\n',
+            encoding='utf-8')
+        recovery = self.updates.SkinRecovery()
+        recovery.tick()
+        self.assertIsNone(recovery.restore_until)
+        self.gui.Dialog.assert_not_called()
+
+    def test_startup_on_arctic_does_not_repeat_old_recovery_when_switching_later(self):
+        old_log = self.skin / 'kodi.old.log'
+        old_log.write_text("23:34:36 error: failed to load requested skin 'skin.arctic.fuse.3'\n", encoding='utf-8')
+        recovery = self.updates.SkinRecovery()
+        recovery.tick()
+        self.start_in_estuary()
+        recovery.tick()
+        self.assertIsNone(recovery.restore_until)
+        self.gui.Dialog.assert_not_called()
+
     def test_upstream_skin_upgrade_is_pending(self):
         self.mark_current()
         self.versions['skin.arctic.fuse.3'] = '3.6.0'

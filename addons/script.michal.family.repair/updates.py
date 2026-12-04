@@ -31,6 +31,7 @@ SKIN = 'skin.arctic.fuse.3'
 DEFAULT_SKIN = 'skin.estuary'
 NO_WINDOW = (0, 9999)
 SKIN_RECOVERY_DELAY = 3
+STARTUP_CHECKED = 'Family.Skin.StartupChecked'
 SKIN_LOAD_FAILURE = b"failed to load requested skin 'skin.arctic.fuse.3'"
 UI_FLAGS = ('Family.Search.Active', 'Family.SearchOpening', 'Family.Card.Active',
             'Family.Card.Depth', 'Family.UI.State')
@@ -49,9 +50,10 @@ class SkinRecovery:
         self.failure_reason = ''
         self.log_start = None
         self.fallback_check_at = 0
-        last_recovery = m.read_json(os.path.join(m.PROFILE, 'skin-recovery.json'))
-        self.fallback_event = (last_recovery.get('fallback_event', '')
-                               if last_recovery.get('stage') != 'arctic_fallback_detected' else '')
+        self.last_recovery = m.read_json(os.path.join(m.PROFILE, 'skin-recovery.json'))
+        self.startup_attempt = False
+        self.fallback_event = (self.last_recovery.get('fallback_event', '')
+                               if self.last_recovery.get('stage') != 'arctic_fallback_detected' else '')
 
     @staticmethod
     def blocked():
@@ -81,8 +83,12 @@ class SkinRecovery:
                     self.notify('Kodi znovu otevřelo hlavní nabídku.')
             self.invalid_since = None
             self.requested = False
-            if window in HUBS and skin == SKIN and xbmcgui.getCurrentWindowDialogId() in NO_WINDOW:
-                self.tried = False
+            if window in HUBS and skin != DEFAULT_SKIN and xbmcgui.getCurrentWindowDialogId() in NO_WINDOW:
+                if not m.HOME.getProperty(STARTUP_CHECKED):
+                    m.HOME.setProperty(STARTUP_CHECKED, 'true')
+                if skin == SKIN:
+                    self.tried = False
+                    self.startup_attempt = False
             if window == 10000 and skin == DEFAULT_SKIN and not self.tried and self.restore_until is None:
                 self.detect_fallback()
             if self.restore_until is not None:
@@ -114,11 +120,43 @@ class SkinRecovery:
         self.fallback_check_at = now + 5
         if self.blocked():
             return
-        event = self.latest_failed_load()
+        event, arctic_loaded = self.arctic_log_state()
         if event and event != self.fallback_event:
+            self.startup_attempt = False
+            m.HOME.setProperty(STARTUP_CHECKED, 'true')
             self.fallback_event = event
             self.record('arctic_fallback_detected', DEFAULT_SKIN)
             self.schedule_restore()
+        elif not m.HOME.getProperty(STARTUP_CHECKED):
+            if not event and not arctic_loaded and self.resume_after_restart():
+                return
+            m.HOME.setProperty(STARTUP_CHECKED, 'true')
+
+    def resume_after_restart(self):
+        # Kodi rotates its log on each launch. A recognized previous failure
+        # can survive one restart even if the addon never got to see it live.
+        previous, arctic_loaded = self.arctic_log_state('kodi.old.log')
+        prior = self.last_recovery
+        retryable = (
+            prior.get('active_skin') == DEFAULT_SKIN
+            and not prior.get('startup_attempt')
+            and prior.get('stage') in (
+                'arctic_fallback_detected', 'arctic_startup_detected',
+                'arctic_restore_started', 'arctic_restore_failed',
+            )
+        )
+        already_retried = (
+            prior.get('startup_attempt')
+            and (prior.get('fallback_event') == previous
+                 or prior.get('stage') == 'arctic_restore_started')
+        )
+        if arctic_loaded or already_retried or not (previous or retryable):
+            return False
+        self.startup_attempt = True
+        self.fallback_event = previous or self.fallback_event
+        self.record('arctic_startup_detected', DEFAULT_SKIN)
+        self.schedule_restore()
+        return True
 
     @staticmethod
     def clear_orphaned_ui(window):
@@ -142,12 +180,15 @@ class SkinRecovery:
             return
         if time.monotonic() >= self.restore_until:
             self.restore_until = None
+            if self.startup_attempt:
+                m.HOME.setProperty(STARTUP_CHECKED, 'true')
             return
         if (window != 10000 or xbmc.getGlobalIdleTime() < SKIN_RECOVERY_DELAY or self.blocked()
                 or not self.clear_orphaned_ui(window)):
             return
         self.restore_until = None
         self.tried = True
+        m.HOME.setProperty(STARTUP_CHECKED, 'true')
         changes = m.read_json(os.path.join(m.PROFILE, 'changes.json'))
         try:
             addon = m.rpc('Addons.GetAddonDetails', {
@@ -163,6 +204,8 @@ class SkinRecovery:
             return
         try:
             self.log_start = os.path.getsize(self.kodi_log())
+        except FileNotFoundError:
+            self.log_start = 0
         except OSError:
             self.log_start = None
         self.preview_until = time.monotonic() + 15
@@ -199,12 +242,12 @@ class SkinRecovery:
             self.finish_preview('arctic_restore_failed', skin, reason)
 
     @staticmethod
-    def kodi_log():
-        return os.path.join(xbmcvfs.translatePath('special://logpath/'), 'kodi.log')
+    def kodi_log(filename='kodi.log'):
+        return os.path.join(xbmcvfs.translatePath('special://logpath/'), filename)
 
-    def kodi_log_tail(self, start=0):
+    def kodi_log_tail(self, start=0, filename='kodi.log'):
         try:
-            with open(self.kodi_log(), 'rb') as log:
+            with open(self.kodi_log(filename), 'rb') as log:
                 log.seek(0, os.SEEK_END)
                 end = log.tell()
                 if end >= start:
@@ -214,17 +257,21 @@ class SkinRecovery:
             pass
         return b''
 
-    def latest_failed_load(self):
+    def arctic_log_state(self, filename='kodi.log'):
         failure = b''
-        for line in self.kodi_log_tail().splitlines():
+        arctic_loaded = False
+        for line in self.kodi_log_tail(filename=filename).splitlines():
             if SKIN_LOAD_FAILURE in line:
                 failure = line
+                arctic_loaded = False
             elif (b'load skin from:' in line and b'skin.arctic.fuse.3' in line
                   and b'(version:' in line):
                 # Arctic loaded later. A subsequent manual switch is not a
                 # continuation of the earlier recovery incident.
                 failure = b''
-        return hashlib.sha256(failure).hexdigest() if failure else ''
+                arctic_loaded = True
+        event = hashlib.sha256(failure).hexdigest() if failure else ''
+        return event, arctic_loaded
 
     def kodi_load_failure(self):
         # Use only a known Kodi message from this attempt. Never store raw
@@ -237,7 +284,7 @@ class SkinRecovery:
         self.close()
         self.failure_reason = reason
         if reason == 'skin_home_unreadable':
-            self.fallback_event = self.latest_failed_load() or self.fallback_event
+            self.fallback_event = self.arctic_log_state()[0] or self.fallback_event
         self.record(stage, skin)
         if stage == 'arctic_restored':
             self.notify('Arctic Fuse je zpět. Rodinné kino obnoví svoje nabídky.')
@@ -258,6 +305,8 @@ class SkinRecovery:
         }
         if self.fallback_event:
             detail['fallback_event'] = self.fallback_event
+        if self.startup_attempt and self.tried:
+            detail['startup_attempt'] = True
         if self.failure_reason:
             detail.update(
                 reason=self.failure_reason, window=xbmcgui.getCurrentWindowId(),
