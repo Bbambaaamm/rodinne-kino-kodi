@@ -1,6 +1,6 @@
 # Diagnostika Rodinného kina
 
-V nastavení doplňku **Rodinné kino – filmy a seriály** je v sekci **Diagnostika** přepínač pro sdílení technických chyb. Ve výchozím stavu je vypnutý. Při zapnutí se odesílá typ chyby, krok, platforma a verze Kodi a doplňků. Každá událost dostane náhodné ID kvůli bezpečnému opakování přenosu. Názvy titulů, odkazy, historie přehrávání a přihlašovací údaje nejsou součástí dat.
+V nastavení doplňku **Rodinné kino – filmy a seriály** je v sekci **Diagnostika** přepínač pro sdílení technických chyb. Ve výchozím stavu je zapnutý a ve stejné nabídce ho lze vypnout. Při zapnutí se odesílá typ chyby, krok, platforma a verze Kodi a doplňků. Každá událost dostane náhodné ID kvůli bezpečnému opakování přenosu. Názvy titulů, odkazy, historie přehrávání a přihlašovací údaje nejsou součástí dat.
 
 ## Provoz
 

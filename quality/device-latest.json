@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "candidate": "1.8.29",
+  "candidate": "1.8.30",
   "device": "Homatics Box R 4K Plus / Kodi 21.2",
   "result": "pass",
   "paging": {
@@ -20,7 +20,8 @@
     "addons/plugin.video.webshare.available/diagnostics-endpoint.json": "215ea2b0d60e245b586cc8da57d4eb2e8ed3398769d829d7d80e5fa4da84a4fa",
     "addons/plugin.video.webshare.available/family_diagnostics.py": "6e321c7e9abc6723b2433a47898f3bfa4bd01623e8ef45e97e770a157b3dabf4",
     "addons/plugin.video.webshare.available/stream_recovery.py": "4edc2be93f04361652924d3815930677dfea99b01256742c9971390068d27155",
-    "addons/plugin.video.webshare.available/windows_hevc.py": "bd380f6d095e5ba6e4eb1091cf70b46b4fc4162e002f955511cdb50557d7fbc6"
+    "addons/plugin.video.webshare.available/windows_hevc.py": "bd380f6d095e5ba6e4eb1091cf70b46b4fc4162e002f955511cdb50557d7fbc6",
+    "addons/plugin.video.webshare.available/resources/settings.xml": "75e58b3497e7fe6c69c7f7cdb53ccb81c14bc7cdd64adc2e08437f1e0aeefd01"
   },
   "measured": {
     "remote_focus_ms": 63.0,
@@ -60,67 +61,85 @@
   },
   "latency_baseline": "availability-progressive-private-20261123",
   "release_validation": {
-    "tested_installer": "1.8.29",
-    "tested_provider": "0.9.27",
-    "tested_archive_sha256": "5ee005144378129bfd1e5db464019cb4c068071a7d5a40921fec516a9dfde182",
-    "tested_provider_archive_sha256": "d0692fe0e78838442dd3b1df386e42807056c2051940ab818281b873fce4eb00",
+    "tested_installer": "1.8.30",
+    "tested_provider": "0.9.28",
+    "tested_archive_sha256": "21edeee63c019e707c053b0e589c1c07ceb6385d71008e24c4b088c3d1bdbd4c",
+    "tested_provider_archive_sha256": "687ded33f646382a6396a866e50a4b7b190c70f4c7f7c764c9304e7099896ddf",
     "installer_files_verified": 17,
     "provider_files_verified": 37,
     "verified_on_homatics": "2026-12-05",
     "live_https_empty_batch_status": 400,
-    "runtime_recovery": {
-      "result": "passed",
-      "resumed": 27.86,
-      "link_requests": 1,
-      "events": [
-        "stream_timeout",
-        "retry_restored"
-      ],
-      "native": true,
-      "queued_diagnostics": 2
+    "diagnostics": {
+      "isolated_settings_on_homatics": true,
+      "default_on": true,
+      "opt_out_persisted": true,
+      "queue_cleared": true,
+      "no_network_when_disabled": true
     },
-    "scope": "Aktuální kontrola ověřila přesný instalační archiv a soubory na Homaticsu, živý HTTPS příjem, Domů v Arctic Fuse, sedm streamovacích služeb a obnovu z poslední pozice po skutečném výpadku testovacího přenosu. Měření latencí a původní historie Traktu níže zůstávají doloženým základem. Nejde o nové měření těchto scénářů.",
+    "scope": "Na Homaticsu byl ověřen přesný instalační ZIP, běh služby v Arctic Fuse a nastavení sdílení pomocí oddělených nastavení a testovací události. Měření latencí a další scénáře z předchozího vydání jsou uvedeny jako doložený základ.",
     "previous_release_validation": {
-      "tested_installer": "1.8.23.4",
-      "tested_provider": "0.9.25.4",
-      "release_installer": "1.8.24",
-      "release_provider": "0.9.26",
-      "same_provider_files_excluding_version_manifest": 30,
-      "episode": {
-        "show_tmdb_id": 84773,
-        "season": 3,
-        "episode": 7
+      "tested_installer": "1.8.29",
+      "tested_provider": "0.9.27",
+      "tested_archive_sha256": "5ee005144378129bfd1e5db464019cb4c068071a7d5a40921fec516a9dfde182",
+      "tested_provider_archive_sha256": "d0692fe0e78838442dd3b1df386e42807056c2051940ab818281b873fce4eb00",
+      "installer_files_verified": 17,
+      "provider_files_verified": 37,
+      "verified_on_homatics": "2026-12-05",
+      "live_https_empty_batch_status": 400,
+      "runtime_recovery": {
+        "result": "passed",
+        "resumed": 27.86,
+        "link_requests": 1,
+        "events": [
+          "stream_timeout",
+          "retry_restored"
+        ],
+        "native": true,
+        "queued_diagnostics": 2
       },
-      "source_lookup": {
-        "inspected": 108,
-        "accepted": 1
-      },
-      "cloud_history": {
-        "matching_entries": 1,
-        "action": "scrobble"
-      },
-      "visible_in_kodi_history": true,
-      "verified_on_homatics": "2026-11-29",
-      "history_recheck": {
-        "date": "2026-11-30",
-        "matching_entries": 1,
-        "seconds": 2.919
-      },
-      "scope": "Nové ověření pokrývá hledání zdroje, konec skutečného přehrávání a historii Traktu i Kodi. Sekce measured zachovává uvedený výkonový základ. Starší ověření filmového zápisu je uvedené samostatně.",
-      "previous_movie_history_validation": {
-        "installation": "ZIP zkopírovaný do profilu Kodi, instalace 1.8.23 a automatické použití doplňku 0.9.25 na Domů",
-        "movie_tmdb_id": 1830,
+      "scope": "Aktuální kontrola ověřila přesný instalační archiv a soubory na Homaticsu, živý HTTPS příjem, Domů v Arctic Fuse, sedm streamovacích služeb a obnovu z poslední pozice po skutečném výpadku testovacího přenosu. Měření latencí a původní historie Traktu níže zůstávají doloženým základem. Nejde o nové měření těchto scénářů.",
+      "previous_release_validation": {
+        "tested_installer": "1.8.23.4",
+        "tested_provider": "0.9.25.4",
+        "release_installer": "1.8.24",
+        "release_provider": "0.9.26",
+        "same_provider_files_excluding_version_manifest": 30,
         "episode": {
-          "show_tmdb_id": 918,
-          "season": 1,
-          "episode": 24
+          "show_tmdb_id": 84773,
+          "season": 3,
+          "episode": 7
         },
-        "readback_seconds": {
-          "movie_history": 2.074,
-          "combined_history": 1.673,
-          "next_episodes": 0.727
+        "source_lookup": {
+          "inspected": 108,
+          "accepted": 1
         },
-        "scope": "Jeden nový filmový a jeden epizodní záznam v historii Traktu bez ručního zápisu. Měření v oddílu measured pocházejí z uvedené základní verze. Přímý výběr ZIPu z místního HTTP zdroje dvakrát ukončil spojení s Kodi. Instalace stejného ZIPu z místního souboru uspěla."
+        "cloud_history": {
+          "matching_entries": 1,
+          "action": "scrobble"
+        },
+        "visible_in_kodi_history": true,
+        "verified_on_homatics": "2026-11-29",
+        "history_recheck": {
+          "date": "2026-11-30",
+          "matching_entries": 1,
+          "seconds": 2.919
+        },
+        "scope": "Nové ověření pokrývá hledání zdroje, konec skutečného přehrávání a historii Traktu i Kodi. Sekce measured zachovává uvedený výkonový základ. Starší ověření filmového zápisu je uvedené samostatně.",
+        "previous_movie_history_validation": {
+          "installation": "ZIP zkopírovaný do profilu Kodi, instalace 1.8.23 a automatické použití doplňku 0.9.25 na Domů",
+          "movie_tmdb_id": 1830,
+          "episode": {
+            "show_tmdb_id": 918,
+            "season": 1,
+            "episode": 24
+          },
+          "readback_seconds": {
+            "movie_history": 2.074,
+            "combined_history": 1.673,
+            "next_episodes": 0.727
+          },
+          "scope": "Jeden nový filmový a jeden epizodní záznam v historii Traktu bez ručního zápisu. Měření v oddílu measured pocházejí z uvedené základní verze. Přímý výběr ZIPu z místního HTTP zdroje dvakrát ukončil spojení s Kodi. Instalace stejného ZIPu z místního souboru uspěla."
+        }
       }
     }
   },

@@ -7,6 +7,6 @@
         <setting id="windows_hevc_software" type="bool" label="Přehrávat HEVC softwarově ve Windows" default="false" />
     </category>
     <category label="Diagnostika">
-        <setting id="share_technical_diagnostics" type="bool" label="Sdílet technické chyby Rodinného kina" default="false" />
+        <setting id="share_technical_diagnostics" type="bool" label="Sdílet technické chyby Rodinného kina" default="true" />
     </category>
 </settings>

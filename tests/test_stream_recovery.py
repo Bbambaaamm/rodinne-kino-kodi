@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
+from xml.etree import ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -220,6 +221,12 @@ class DiagnosticClientTests(unittest.TestCase):
     def queued(self):
         with closing(self.client.connect()) as db:
             return db.execute('SELECT COUNT(*) FROM pending').fetchone()[0]
+
+    def test_sharing_is_enabled_by_default(self):
+        settings = ET.parse(PROVIDER / 'resources/settings.xml')
+        sharing = settings.find(f'.//setting[@id="{self.client.CONSENT}"]')
+        self.assertIsNotNone(sharing)
+        self.assertEqual(sharing.get('default'), 'true')
 
     def test_opt_in_and_opt_out(self):
         self.client.record('stream_timeout')
