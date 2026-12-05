@@ -1,0 +1,7 @@
+{
+  "routes": [
+    {"src": "/events", "methods": ["POST"], "dest": "/api/collect"},
+    {"src": "/reports", "methods": ["GET"], "dest": "/api/collect"},
+    {"src": "/(.*)", "status": 404}
+  ]
+}

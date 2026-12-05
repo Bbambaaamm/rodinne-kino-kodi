@@ -116,6 +116,11 @@ def record_failure(operation, error, stage=None):
         # The dialog and log still work when storage is read-only.
         pass
     xbmc.log('FamilyRepair: ' + json.dumps(detail), xbmc.LOGERROR)
+    try:
+        event = 'service_failure' if operation == 'service' else 'setup_failure'
+        provider_module('family_diagnostics').record(event, stage, detail['error'])
+    except (ImportError, AttributeError, RuntimeError, OSError):
+        pass
     return detail
 
 
@@ -1185,6 +1190,9 @@ def apply(backup_function, restart_service=True):
     status('applied', version=VERSION, provider=packaged_provider_version(), backup=baseline['path'], credentials_exported=False)
 
 def back_playback():
+    if HOME.getProperty('Family.Recovery.Pending') and not video_active():
+        HOME.setProperty('Family.Recovery.Cancel', 'true')
+        return
     if HOME.getProperty('Family.Compat.Busy'):
         HOME.setProperty('Family.Compat.Cancel', 'true')
         return
@@ -1205,6 +1213,7 @@ def back_playback():
             options.append('Kompatibilní přehrávání')
         choice = xbmcgui.Dialog().select('Přehrávání je pozastavené', options, preselect=0)
         if choice == 1:
+            HOME.setProperty('Family.Recovery.Cancel', 'true')
             rpc('Player.Stop', {'playerid': 1})
         elif choice == 2:
             if not request_compatibility(was_playing) and was_playing and video_active():
@@ -1238,6 +1247,9 @@ def request_compatibility(play=True):
 
 def back():
     HOME.setProperty('Family.CancelGeneration', str(time.time()))
+    if HOME.getProperty('Family.Recovery.Pending') and not video_active():
+        HOME.setProperty('Family.Recovery.Cancel', 'true')
+        return
     if HOME.getProperty('Family.Compat.Busy'):
         HOME.setProperty('Family.Compat.Cancel', 'true')
         return
@@ -1279,6 +1291,7 @@ def service(updater=None):
     xbmc.sleep(150)
     if HOME.getProperty('Family.Service.Lock') != token:
         return
+    HOME.clearProperty('Family.Recovery.Pending')
     tracking = provider_module('tracking')
     player = tracking.ResumePlayer()
     compatibility_progress = None
@@ -1314,6 +1327,14 @@ def service(updater=None):
     compatibility = provider_module('playback_compat').CompatibilityPlayer(
         rpc, os.path.join(PROFILE, 'decoder-recovery.json'), compatibility_status)
     family = provider_module()
+    diagnostics = None
+    windows_decoder = None
+    if hasattr(player, 'enable_recovery') and hasattr(family, 'reopen_timeout'):
+        diagnostics_module = provider_module('family_diagnostics')
+        diagnostics = diagnostics_module.Upload()
+        player.enable_recovery(family, diagnostics_module.record)
+        if xbmc.getCondVisibility('System.Platform.Windows'):
+            windows_decoder = provider_module('windows_hevc').SoftwareHEVC(family.PROFILE, rpc)
     pager = provider_module('autopaging').Pager(family)
     ratings = provider_module('csfd').Ratings(family)
     movie_watch = provider_module('movie_watch').MovieWatchSync(family)
@@ -1356,10 +1377,16 @@ def service(updater=None):
                     break
                 continue
             player.tick()
+            if windows_decoder:
+                windows_decoder.tick(player.isPlaying(), bool(HOME.getProperty('Family.Recovery.Pending')
+                                                              or HOME.getProperty('Family.ManagedStartAt')))
             current = xbmcgui.getCurrentWindowId()
             browsing = (current in (10000, 10025, 11101, 11102, 11103, 11104)
                         and xbmcgui.getCurrentWindowDialogId() in (0, 9999)
-                        and not player.isPlaying() and not HOME.getProperty('Family.Card.Active'))
+                        and not player.isPlaying() and not HOME.getProperty('Family.Card.Active')
+                        and not HOME.getProperty('Family.Recovery.Pending'))
+            if diagnostics:
+                diagnostics.tick(browsing and not player.recovery.context)
             family_browsing = browsing and xbmc.getSkinDir() == 'skin.arctic.fuse.3'
             if updater:
                 updater.skin_recovery.tick()
@@ -1412,6 +1439,7 @@ def service(updater=None):
             if monitor.waitForAbort(0.08 if current==11104 else 0.25):
                 break
     finally:
+        HOME.clearProperty('Family.Recovery.Pending')
         compatibility.close()
         if compatibility_progress is not None:
             compatibility_progress.close()

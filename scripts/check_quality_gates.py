@@ -47,6 +47,11 @@ def main():
     assert EVIDENCE['paging']['increment_items'] == paging['increment_items']
     for relative, expected in EVIDENCE['source_sha256'].items():
         assert digest(ROOT / relative) == expected, relative
+    validated_zip = EVIDENCE.get('release_validation', {}).get('tested_archive_sha256')
+    if validated_zip:
+        installer = 'script.michal.family.repair'
+        archive = ROOT / 'dist' / installer / f'{installer}-{EVIDENCE["candidate"]}.zip'
+        assert digest(archive) == validated_zip, 'Published installer differs from the ZIP tested on Homatics'
     for assertion, value in EVIDENCE['assertions'].items():
         assert value is True, assertion
     limits = CONFIG['latency']

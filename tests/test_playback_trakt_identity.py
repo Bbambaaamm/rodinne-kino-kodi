@@ -45,7 +45,7 @@ class PlaybackTraktIdentityTests(unittest.TestCase):
         for file, names in (
             ('tracking.py', {'TRAKT_IDS', 'FAMILY_TRAKT_IDS', 'LEGACY_TRAKT_IDS',
                              'clear_trakt_ids', 'publish_trakt_ids', 'ResumePlayer', 'write_json', 'read_json'}),
-            ('family.py', {'record_title', 'metadata_item', 'deliver_resolved'}),
+            ('family.py', {'record_title', 'metadata_item', 'deliver_resolved', 'prepare_hevc'}),
         ):
             path = SOURCE / file
             tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))

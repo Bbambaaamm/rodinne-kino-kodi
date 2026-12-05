@@ -3,4 +3,10 @@
     <category label="ČSFD">
         <setting id="atlas_api_key" type="text" label="Klíč Atlasu" default="" option="hidden" visible="false" />
     </category>
+    <category label="Přehrávání">
+        <setting id="windows_hevc_software" type="bool" label="Přehrávat HEVC softwarově ve Windows" default="false" />
+    </category>
+    <category label="Diagnostika">
+        <setting id="share_technical_diagnostics" type="bool" label="Sdílet technické chyby Rodinného kina" default="false" />
+    </category>
 </settings>

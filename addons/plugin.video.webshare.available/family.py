@@ -24,6 +24,8 @@ from matching import attributes, episode_source_titles, normal, rank_source, sou
 from matching import source_attributes, track_lines, source_summary
 from streams import HTTPReader, inspect as inspect_streams
 from tracking import clear_trakt_ids, publish_trakt_ids
+from stream_recovery import log_boundary
+import family_diagnostics
 
 ID = 'plugin.video.webshare.available'
 ADDON = xbmcaddon.Addon(ID)
@@ -464,7 +466,16 @@ def find_sources(record):
     HOME.setProperty('Family.LastSources', json.dumps({'media': media_key(item['kind'], item['tmdb_id'], item.get('season'), item.get('episode')), 'accepted': len(output), 'inspected': len(seen), 'strict_episode': item['kind'] == 'episode', 'queries': queries, 'language_counts': {name: languages.count(name) for name in set(languages)}}))
     return output
 
-def file_link(candidate, verify=True, _retried=False):
+def file_link(candidate, verify=True):
+    try:
+        return request_file_link(candidate, verify)
+    except Exception as error:
+        if verify:
+            family_diagnostics.record('source_failure', 'source', type(error).__name__)
+        raise
+
+
+def request_file_link(candidate, verify, renewed=False):
     token = core.get_webshare_token()
     yawsp = xbmcaddon.Addon(core.YAWSP_ID)
     device = yawsp.getSetting('duuid')
@@ -478,10 +489,10 @@ def file_link(candidate, verify=True, _retried=False):
             xbmc.log('FamilyLink: account check status={} vip={}'.format(
                 (account.findtext('status') or 'missing')[:30],
                 account.findtext('vip') if account.findtext('status') == 'OK' else 'unknown'), xbmc.LOGWARNING)
-            if verify and not _retried and account.findtext('status') != 'OK':
+            if verify and not renewed and account.findtext('status') != 'OK':
                 core.refresh_webshare_token()
                 xbmc.log('FamilyLink: renewed expired Webshare token', xbmc.LOGINFO)
-                return file_link(candidate, verify=verify, _retried=True)
+                return request_file_link(candidate, verify, renewed=True)
         except (RuntimeError, ValueError, OSError, HTTPError, URLError, TimeoutError) as exc:
             xbmc.log('FamilyLink: account check failed ({})'.format(type(exc).__name__), xbmc.LOGWARNING)
         xbmc.log('FamilyLink: file_link API rejected request (status={}, code={})'.format(
@@ -509,10 +520,10 @@ def file_link(candidate, verify=True, _retried=False):
                     xbmc.log('FamilyLink: account check status={} vip={}'.format(
                         (account.findtext('status') or 'missing')[:30],
                         account.findtext('vip') if account.findtext('status') == 'OK' else 'unknown'), xbmc.LOGWARNING)
-                    if not _retried and account.findtext('status') != 'OK':
+                    if not renewed and account.findtext('status') != 'OK':
                         core.refresh_webshare_token()
                         xbmc.log('FamilyLink: renewed expired Webshare token', xbmc.LOGINFO)
-                        return file_link(candidate, verify=verify, _retried=True)
+                        return request_file_link(candidate, verify, renewed=True)
                 except (RuntimeError, ValueError, OSError, HTTPError, URLError, TimeoutError) as exc:
                     xbmc.log('FamilyLink: account check failed ({})'.format(type(exc).__name__), xbmc.LOGWARNING)
                 raise RuntimeError('SOURCE_UNAVAILABLE')
@@ -615,7 +626,7 @@ def select_source(record, sources_only=False):
 def prepared_key(item):
     return hashlib.sha256(media_key(item['kind'], item['tmdb_id'], item.get('season'), item.get('episode')).encode()).hexdigest()[:24]
 
-def start_playback(record, chosen, source_origin, resume=True):
+def start_playback(record, chosen, source_origin, resume=True, position=None, retried=False):
     candidate, link = chosen
     item = record['item']
     key = prepared_key(item)
@@ -623,10 +634,13 @@ def start_playback(record, chosen, source_origin, resume=True):
     # item. Resume identity is our stable media_key; each player session gets
     # a fresh path so its complete metadata remains authoritative.
     canonical = url('resolve', kind=item['kind'], tmdb_id=item['tmdb_id'], season=item.get('season'), episode=item.get('episode'), playback=time.time_ns())
-    position = resume_position(record) if resume else 0
+    if position is None:
+        position = resume_position(record) if resume else 0
     source_info = source_attributes(candidate)
     context = {'record': record, 'link': link, 'created': time.time(), 'origin': source_origin, 'canonical': canonical, 'resume': position,
-               'source': {'language': source_info['language'], 'quality': source_info['quality'], 'extension': os.path.splitext(candidate['name'])[1].lower()}}
+               'source': {'language': source_info['language'], 'quality': source_info['quality'],
+                          'codec': source_info['codec'], 'extension': os.path.splitext(candidate['name'])[1].lower()},
+               'retry_candidate': {name: candidate[name] for name in ('ident', 'name')}, 'retried': retried}
     HOME.setProperty('Family.Prepared.' + key, json.dumps(context, ensure_ascii=True))
     if source_origin.get('search_snapshot'):
         HOME.setProperty('Family.Search.PlaybackReturn',str(source_origin['search_snapshot']))
@@ -639,6 +653,12 @@ def start_playback(record, chosen, source_origin, resume=True):
     else:
         rpc('Player.Open', {'item': {'file': canonical}})
         HOME.setProperty('Family.LastResolve', json.dumps({'stage': 'requested', 'handle': HANDLE}))
+    return canonical
+
+
+def reopen_timeout(context, link, position):
+    return start_playback(context['record'], (context['retry_candidate'], link),
+                          context['origin'], position=position, retried=True)
 
 
 def deliver_pending_playback():
@@ -652,11 +672,16 @@ def deliver_pending_playback():
 
 
 def deliver_resolved(prepared):
+    prepare_hevc(prepared)
     li = metadata_item(prepared['record'], prepared['link'])
     li.setProperty('IsPlayable', 'true')
     li.setMimeType({'.mp4': 'video/mp4', '.m4v': 'video/mp4', '.avi': 'video/x-msvideo', '.ts': 'video/mp2t', '.m2ts': 'video/mp2t', '.webm': 'video/webm'}.get(prepared.get('source', {}).get('extension'), 'video/x-matroska'))
     li.setContentLookup(False)
     started_at = str(time.time())
+    if prepared.get('canonical'):
+        context = {key: value for key, value in prepared.items() if key != 'link'}
+        context['log_boundary'] = log_boundary(xbmcvfs.translatePath('special://logpath/kodi.log'))
+        HOME.setProperty('Family.PlaybackContext', json.dumps(context, ensure_ascii=True))
     HOME.setProperty('Family.ManagedStartAt', started_at)
     # Kodi's Trakt service reads this property when a stream starts outside
     # the local library. The unique IDs on the ListItem alone are insufficient.
@@ -671,6 +696,20 @@ def deliver_resolved(prepared):
     tag = li.getVideoInfoTag()
     HOME.setProperty('Family.LastResolve', json.dumps({'stage': 'resolved', 'handle': HANDLE, 'resume': prepared.get('resume', 0), 'tag_type': tag.getMediaType(), 'tag_title': tag.getTitle()}))
 
+
+def prepare_hevc(prepared):
+    if (prepared.get('source', {}).get('codec') != 'HEVC'
+            or not xbmc.getCondVisibility('System.Platform.Windows')
+            or not ADDON.getSettingBool('windows_hevc_software')):
+        return
+    try:
+        heartbeat = float(HOME.getProperty('Family.Service.Heartbeat') or 0)
+        if 0 <= time.time() - heartbeat < 5:
+            from windows_hevc import SoftwareHEVC
+            SoftwareHEVC(PROFILE, rpc).prepare()
+    except (OSError, RuntimeError, TypeError, ValueError) as error:
+        family_diagnostics.record('source_failure', 'playback', type(error).__name__)
+
 def resolve():
     item = item_from_params(PARAMS)
     text = HOME.getProperty('Family.Prepared.' + prepared_key(item))
@@ -680,6 +719,7 @@ def resolve():
             raise RuntimeError('Prepared source expired')
         deliver_resolved(prepared)
     except Exception as exc:
+        family_diagnostics.record('source_failure', 'source', type(exc).__name__)
         HOME.setProperty('Family.LastResolve', json.dumps({'stage': 'failed', 'class': type(exc).__name__, 'handle': HANDLE}))
         xbmcplugin.setResolvedUrl(HANDLE, False, xbmcgui.ListItem())
 

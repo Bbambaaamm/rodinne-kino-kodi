@@ -27,6 +27,9 @@ jobs:
           python-version: '3.11'
       - name: Run all automated tests
         run: python -m unittest discover -s tests -v
+      - name: Test the diagnostic report
+        if: runner.os == 'Linux'
+        run: node --test scripts/diagnostics-host/report.test.js
 
   quality-contract:
     name: Quality contract

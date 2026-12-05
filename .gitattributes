@@ -1,0 +1,3 @@
+# Kodi archives are built from these exact bytes on Windows and Linux.
+addons/** -text
+LICENSE -text

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "candidate": "1.8.24",
+  "candidate": "1.8.29",
   "device": "Homatics Box R 4K Plus / Kodi 21.2",
   "result": "pass",
   "paging": {
@@ -13,9 +13,14 @@
     "addons/plugin.video.webshare.available/autopaging.py": "3d5e1716af7cd0aa57fd601fffd5d4987afadbc8221255a39b0c2d3c5faf0356",
     "addons/plugin.video.webshare.available/searching.py": "482c51ec3faa362a394d51c96b3cae3182dd03042562e76a47f79555ceb35431",
     "addons/plugin.video.webshare.available/discovery.py": "d28a40e22e8be23b4c7faf45dcb960a36997198ed19784af8fca0a92066c152e",
-    "addons/plugin.video.webshare.available/family.py": "36a702dc685d4bfa4113e3087f0d61ad86adb75a6270ad0088ed21fb6eb30418",
-    "addons/plugin.video.webshare.available/tracking.py": "207bf30e1c164b89c78545f375ce34223e6876ecc8e422fa3225136a7e1434af",
-    "addons/plugin.video.webshare.available/matching.py": "e5458f3b7dc76cb010c8dbb35fa99923df1de6edb2ec62f7e6c10f492a5c6f07"
+    "addons/plugin.video.webshare.available/family.py": "e9b70c3dde6082207fc46ff76f4ac1844dd006c8f9484d109309ff28db606540",
+    "addons/plugin.video.webshare.available/tracking.py": "a9fd7522bee92dab2ebc62644cd65d6101676018e6c51438cc9c2017fc629a87",
+    "addons/plugin.video.webshare.available/matching.py": "e5458f3b7dc76cb010c8dbb35fa99923df1de6edb2ec62f7e6c10f492a5c6f07",
+    "addons/plugin.video.webshare.available/diagnostic_events.py": "1c08e52ebaf570da99fc91252ff653f11aa004f09ee9a0d2feb1bdcae4658d41",
+    "addons/plugin.video.webshare.available/diagnostics-endpoint.json": "215ea2b0d60e245b586cc8da57d4eb2e8ed3398769d829d7d80e5fa4da84a4fa",
+    "addons/plugin.video.webshare.available/family_diagnostics.py": "6e321c7e9abc6723b2433a47898f3bfa4bd01623e8ef45e97e770a157b3dabf4",
+    "addons/plugin.video.webshare.available/stream_recovery.py": "4edc2be93f04361652924d3815930677dfea99b01256742c9971390068d27155",
+    "addons/plugin.video.webshare.available/windows_hevc.py": "bd380f6d095e5ba6e4eb1091cf70b46b4fc4162e002f955511cdb50557d7fbc6"
   },
   "measured": {
     "remote_focus_ms": 63.0,
@@ -55,46 +60,68 @@
   },
   "latency_baseline": "availability-progressive-private-20261123",
   "release_validation": {
-    "tested_installer": "1.8.23.4",
-    "tested_provider": "0.9.25.4",
-    "release_installer": "1.8.24",
-    "release_provider": "0.9.26",
-    "same_provider_files_excluding_version_manifest": 30,
-    "episode": {
-      "show_tmdb_id": 84773,
-      "season": 3,
-      "episode": 7
+    "tested_installer": "1.8.29",
+    "tested_provider": "0.9.27",
+    "tested_archive_sha256": "5ee005144378129bfd1e5db464019cb4c068071a7d5a40921fec516a9dfde182",
+    "tested_provider_archive_sha256": "d0692fe0e78838442dd3b1df386e42807056c2051940ab818281b873fce4eb00",
+    "installer_files_verified": 17,
+    "provider_files_verified": 37,
+    "verified_on_homatics": "2026-12-05",
+    "live_https_empty_batch_status": 400,
+    "runtime_recovery": {
+      "result": "passed",
+      "resumed": 27.86,
+      "link_requests": 1,
+      "events": [
+        "stream_timeout",
+        "retry_restored"
+      ],
+      "native": true,
+      "queued_diagnostics": 2
     },
-    "source_lookup": {
-      "inspected": 108,
-      "accepted": 1
-    },
-    "cloud_history": {
-      "matching_entries": 1,
-      "action": "scrobble"
-    },
-    "visible_in_kodi_history": true,
-    "verified_on_homatics": "2026-11-29",
-    "history_recheck": {
-      "date": "2026-11-30",
-      "matching_entries": 1,
-      "seconds": 2.919
-    },
-    "scope": "Nové ověření pokrývá hledání zdroje, konec skutečného přehrávání a historii Traktu i Kodi. Sekce measured zachovává uvedený výkonový základ. Starší ověření filmového zápisu je uvedené samostatně.",
-    "previous_movie_history_validation": {
-      "installation": "ZIP zkopírovaný do profilu Kodi, instalace 1.8.23 a automatické použití doplňku 0.9.25 na Domů",
-      "movie_tmdb_id": 1830,
+    "scope": "Aktuální kontrola ověřila přesný instalační archiv a soubory na Homaticsu, živý HTTPS příjem, Domů v Arctic Fuse, sedm streamovacích služeb a obnovu z poslední pozice po skutečném výpadku testovacího přenosu. Měření latencí a původní historie Traktu níže zůstávají doloženým základem. Nejde o nové měření těchto scénářů.",
+    "previous_release_validation": {
+      "tested_installer": "1.8.23.4",
+      "tested_provider": "0.9.25.4",
+      "release_installer": "1.8.24",
+      "release_provider": "0.9.26",
+      "same_provider_files_excluding_version_manifest": 30,
       "episode": {
-        "show_tmdb_id": 918,
-        "season": 1,
-        "episode": 24
+        "show_tmdb_id": 84773,
+        "season": 3,
+        "episode": 7
       },
-      "readback_seconds": {
-        "movie_history": 2.074,
-        "combined_history": 1.673,
-        "next_episodes": 0.727
+      "source_lookup": {
+        "inspected": 108,
+        "accepted": 1
       },
-      "scope": "Jeden nový filmový a jeden epizodní záznam v historii Traktu bez ručního zápisu. Měření v oddílu measured pocházejí z uvedené základní verze. Přímý výběr ZIPu z místního HTTP zdroje dvakrát ukončil spojení s Kodi. Instalace stejného ZIPu z místního souboru uspěla."
+      "cloud_history": {
+        "matching_entries": 1,
+        "action": "scrobble"
+      },
+      "visible_in_kodi_history": true,
+      "verified_on_homatics": "2026-11-29",
+      "history_recheck": {
+        "date": "2026-11-30",
+        "matching_entries": 1,
+        "seconds": 2.919
+      },
+      "scope": "Nové ověření pokrývá hledání zdroje, konec skutečného přehrávání a historii Traktu i Kodi. Sekce measured zachovává uvedený výkonový základ. Starší ověření filmového zápisu je uvedené samostatně.",
+      "previous_movie_history_validation": {
+        "installation": "ZIP zkopírovaný do profilu Kodi, instalace 1.8.23 a automatické použití doplňku 0.9.25 na Domů",
+        "movie_tmdb_id": 1830,
+        "episode": {
+          "show_tmdb_id": 918,
+          "season": 1,
+          "episode": 24
+        },
+        "readback_seconds": {
+          "movie_history": 2.074,
+          "combined_history": 1.673,
+          "next_episodes": 0.727
+        },
+        "scope": "Jeden nový filmový a jeden epizodní záznam v historii Traktu bez ručního zápisu. Měření v oddílu measured pocházejí z uvedené základní verze. Přímý výběr ZIPu z místního HTTP zdroje dvakrát ukončil spojení s Kodi. Instalace stejného ZIPu z místního souboru uspěla."
+      }
     }
   },
   "notes": "Technický protokol bez účtů, tokenů a adres videí. Milníky zůstávají 20 a +20; potvrzené karty se při pomalejším Webshare zobrazují průběžně v krátkých dávkách. Kodi bylo před každou skupinou měření probuzeno simulací šipky; aktivní spořič se nehodnotí jako pád. Nabídka zdrojů: první načtení 3,565 s, opakované načtení 0,129 s. Veřejné vydání vyžaduje výslovné schválení."

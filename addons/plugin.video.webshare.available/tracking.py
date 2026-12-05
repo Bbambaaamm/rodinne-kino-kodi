@@ -50,6 +50,15 @@ def read_json(path):
     except (OSError, ValueError):
         return {}
 
+
+def read_window_context():
+    try:
+        value = json.loads(HOME.getProperty('Family.PlaybackContext'))
+        return value if isinstance(value, dict) else {}
+    except ValueError:
+        return {}
+
+
 def restore_origin(origin):
     wid = origin.get('window', 10000)
     if wid not in (10000, 10025, 11101, 11102, 11103, 11104, 11105):
@@ -114,6 +123,17 @@ class ResumePlayer:
         self.last_checkpoint = 0
         self.stable_since = None
         self.preferences_applied = False
+        self.recovery = None
+        self.last_advance = 0
+        self.paused = False
+
+    def enable_recovery(self, family, report):
+        from stream_recovery import Recovery
+        path = xbmcvfs.translatePath('special://logpath/kodi.log')
+        self.recovery = Recovery(path, lambda candidate: family.file_link(candidate, verify=False),
+                                 family.reopen_timeout, report,
+                                 lambda message: xbmcgui.Dialog().notification(
+                                     'Rodinné kino', message, sound=False))
     def rpc(self, method, params=None):
         request = {'jsonrpc': '2.0', 'id': 1, 'method': method}
         if params is not None:
@@ -148,6 +168,26 @@ class ResumePlayer:
         # Track playback through the player API without native Python player
         # callbacks, including during service shutdown and app restarts.
         pending = HOME.getProperty('Family.ManagedStartAt')
+        if self.recovery and self.recovery.context:
+            candidate = read_window_context()
+            result = self.recovery.poll(self.isPlaying(), candidate.get('canonical'),
+                                        bool(HOME.getProperty('Family.Compat.Busy')
+                                             or HOME.getProperty('Family.Recovery.Cancel')),
+                                        target_started=bool(pending) and self.isPlayingVideo())
+            if result is None:
+                return
+            expected = self.recovery.expected
+            self.recovery.finish(result)
+            HOME.clearProperty('Family.Recovery.Pending')
+            if result == 'reopened':
+                self.context = None
+            else:
+                if expected and candidate.get('canonical') == expected:
+                    HOME.clearProperty('Family.ManagedStartAt')
+                self.commit(False, interrupted=True)
+                if result == 'cancelled' and (self.isPlaying() or candidate.get('canonical') != expected):
+                    self.restore_pending = None
+            HOME.clearProperty('Family.Recovery.Cancel')
         if not self.context and not self.isPlayingVideo():
             try:
                 expired = not pending or time.time() - float(pending) >= 120
@@ -166,6 +206,9 @@ class ResumePlayer:
                     self.last_checkpoint = time.monotonic()
                     self.stable_since = None
                     self.preferences_applied = False
+                    self.last_advance = time.time()
+                    self.paused = False
+                    HOME.clearProperty('Family.Recovery.Cancel')
                     HOME.setProperty('Family.Player.Managed', 'true')
                     HOME.clearProperty('Family.ManagedStartAt')
             except (ValueError, TypeError):
@@ -173,10 +216,15 @@ class ResumePlayer:
         if self.context and self.isPlayingVideo():
             try:
                 previous_position = self.position
-                self.position = self.getTime()
-                self.duration = self.getTotalTime()
+                position, duration = self.getTime(), self.getTotalTime()
+                if position > 0 or duration > 0:
+                    self.position = position
+                if duration > 0:
+                    self.duration = duration
+                self.paused = self._properties.get('speed') == 0
                 if self.position > 1 and self.position > previous_position + .01:
                     self.stable_since = self.stable_since or time.monotonic()
+                    self.last_advance = time.time()
                 else:
                     self.stable_since = None
                 ready = self.stable_since and time.monotonic() - self.stable_since >= .8
@@ -189,19 +237,45 @@ class ResumePlayer:
                             self.resume_due = time.monotonic() + 2
                             return
                     target = float(self.context.get('resume') or 0)
-                    self.resume_due = None
-                    if target >= 15:
-                        target = min(target, max(0, self.duration - 5))
-                        self.seekTime(target)
+                    retried = self.context.get('retried')
+                    if target >= (1 if retried else 15):
+                        target = min(target, max(0, self.duration - (.5 if retried else 5)))
+                        try:
+                            self.seekTime(target)
+                        except RuntimeError:
+                            if retried and self.recovery:
+                                self.recovery.report('retry_seek_failed')
+                                self.recovery.notify('Video běží, ale místo přehrávání se nepodařilo obnovit.')
+                                self.resume_due = None
+                            raise
                         self.position = target
                         HOME.setProperty('Family.ResumeApplied', str(round(target, 2)))
+                    self.resume_due = None
+                    if retried and self.recovery:
+                        self.recovery.report('retry_restored')
                 if self.position >= 15 and time.monotonic() - self.last_checkpoint >= 15:
                     self.save_progress(False)
                     self.last_checkpoint = time.monotonic()
             except RuntimeError:
                 pass
         elif self.context and not self.isPlayingVideo():
-            self.commit(False)
+            cancelled = bool(HOME.getProperty('Family.Recovery.Cancel')
+                             or HOME.getProperty('Family.Compat.Busy') or self.isPlaying())
+            canonical = read_window_context().get('canonical') if self.recovery else None
+            interrupted = (self.recovery and canonical == self.context.get('canonical')
+                           and self.recovery.on_stop(self.context, self.position, self.duration,
+                                                     self.last_advance, self.paused, cancelled))
+            if interrupted and self.recovery.context:
+                HOME.setProperty('Family.Recovery.Pending', 'true')
+                self.position = self.recovery.position
+                self.save_progress(False, interrupted=True)
+                return
+            if self.context.get('retried') and self.resume_due:
+                # The replacement stopped before it could seek. Preserve
+                # the checkpoint from the original playback session.
+                self.position = float(self.context.get('resume') or self.position)
+                interrupted = True
+            self.commit(False, interrupted=bool(interrupted))
         if self.restore_pending and time.monotonic() >= self.restore_pending[0]:
             origin = self.restore_pending[1]
             self.restore_pending = None
@@ -235,20 +309,20 @@ class ResumePlayer:
                 changed = True
         HOME.setProperty('Family.StreamPreferences', json.dumps({'audio': language(chosen), 'subtitles': subtitle_language, 'changed': changed}))
         return changed
-    def save_progress(self, ended):
+    def save_progress(self, ended, interrupted=False):
         if not self.context:
             return
         record = self.context['record']
         item = record['item']
         key = ':'.join(str(v) for v in (item['kind'], item['tmdb_id'], item.get('season'), item.get('episode')))
-        completed = bool(ended or (self.duration > 0 and self.position / self.duration >= 0.9))
+        completed = not interrupted and bool(ended or (self.duration > 0 and self.position / self.duration >= 0.9))
         path = os.path.join(PROFILE, 'family-progress.json')
         saved = read_json(path)
         saved[key] = {'kind': item['kind'], 'item': item, 'position': 0 if completed else round(self.position, 2), 'duration': self.duration, 'completed': completed, 'updated': time.time()}
         write_json(path, saved)
         return key, completed
 
-    def commit(self, ended):
+    def commit(self, ended, interrupted=False):
         if not self.context:
             return
         if self.position < 2 and not ended:
@@ -257,7 +331,7 @@ class ResumePlayer:
             self.resume_due = None
             HOME.clearProperty('Family.Player.Managed')
             return
-        key, completed = self.save_progress(ended)
+        key, completed = self.save_progress(ended, interrupted)
         revision=str(time.time())
         item=self.context['record']['item']
         if completed and item['kind']=='episode':

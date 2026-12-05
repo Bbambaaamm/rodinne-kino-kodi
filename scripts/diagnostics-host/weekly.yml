@@ -1,0 +1,32 @@
+name: Týdenní souhrn Rodinného kina
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: Ověřit příjem a zapsat souhrn do složky overeni
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency: kodi-weekly-summary
+
+jobs:
+  publish:
+    if: vars.KODI_REPORT_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 publish_week.py
+        env:
+          KODI_REPORT_URL: ${{ vars.KODI_REPORT_URL }}
+          KODI_REPORT_KEY: ${{ secrets.KODI_REPORT_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          KODI_SAMPLE: ${{ inputs.sample }}
